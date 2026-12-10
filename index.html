@@ -720,6 +720,7 @@
     let uploadedImageDataUrl = "";
     let showNumericTimer = false;
     let serverAvailable = false;
+    let serverHasApiKey = false;
     let wakeLock = null;
     let activeView = "kid";
 
@@ -810,11 +811,18 @@
     async function initServerSync() {
       if (location.protocol === "file:") return;
       try {
+        const healthRes = await fetch("/api/health", { cache: "no-store" });
+        let isCloud = false;
+        if (healthRes.ok) {
+          const h = await healthRes.json();
+          serverHasApiKey = Boolean(h.hasServerApiKey);
+          isCloud = Boolean(h.cloud);
+        }
         const res = await fetch("/api/state", { cache: "no-store" });
         if (!res.ok) return;
         const data = await res.json();
         serverAvailable = true;
-        document.getElementById("syncBadge").textContent = "局域网已连接同步";
+        document.getElementById("syncBadge").textContent = isCloud ? "云端已连接同步" : "局域网已连接同步";
         if (data.state && (data.state.updatedAt || 0) > (state.updatedAt || 0)) {
           state = { ...createDefaultState(), ...data.state };
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -1475,9 +1483,9 @@
 
     async function callAiParse(rawText, imageDataUrl = "") {
       const cfg = loadApiConfig();
-      if (!cfg.apiKey) {
+      if (!cfg.apiKey && !serverHasApiKey) {
         if (imageDataUrl) {
-          throw new Error("识图需要先在「设置」填入支持视觉的模型 API Key（如通义千问 qwen-vl-plus / 智谱 glm-4v-flash / Gemini）");
+          throw new Error("识图需要先在「设置」填入支持视觉的模型 API Key，或在云端环境变量配置 HW_API_KEY");
         }
         return { usedAi: false, tasks: parseHomeworkLocally(rawText) };
       }

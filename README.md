@@ -8,14 +8,20 @@
 - **正向激励与历史复盘**：按时完成 `+2⭐`、超时完成 `+1⭐`，支持按日查看各科耗时柱状条、预计 vs 实际耗时对比与星星奖励兑换。
 - **免部署 & 隐私安全**：仓库内置默认接口地址与模型名，不保存任何 API Key；支持「复制家人免配置链接」（`#key=...`），家人点开一次即保存在本地浏览器并自动清除地址栏密钥。
 
-## 两种使用方式
+## 使用方式
 
-### 方式一：GitHub Pages 直接免部署打开（单设备）
-1. 在 GitHub 仓库进入 **Settings → Pages → Branch 选择 `main` / `/ (root)` → Save**。
-2. 等待约 1 分钟即可通过 `https://5huji.github.io/homework-board/` 打开。
-3. 在「设置」填入 API Key 保存一次，或点击「复制家人免配置链接」私发给家人点开一次即可。
+### 方式一（推荐）：Cloudflare Pages 免费云端托管（免开机、全国跨网同步）
+1. 登录 [Cloudflare 控制台](https://dash.cloudflare.com/) → 左侧 **Workers 和 Pages** → **创建** → **Pages** → **连接到 Git** → 选择本仓库 `homework-board` → 构建命令留空、输出目录填 `.` → 点 **保存并部署**。
+2. 左侧 **存储和数据库 → KV** → 创建命名空间 `HOMEWORK_KV`。
+3. 回到刚才的 Pages 项目 → **设置 → 绑定** → 添加 **KV 命名空间**：变量名填 **`HOMEWORK_KV`**，选择刚才创建的命名空间。
+4. 在 **设置 → 变量和机密** 中添加环境变量：
+   - `HW_API_KEY`：你的阿里云百炼 API Key（勾选加密）
+   - （可选）`HW_MODEL`：默认已内置 `deepseek-v4.1-flash-1017`，也可改为 `qwen-vl-plus` 等视觉模型
+5. 点一次 **重新部署** 后即永久生效：
+   - 手机 / iPad 任何网络直接打开 `https://你的项目名.pages.dev`，**免填任何配置**；
+   - iPhone 快捷指令 POST 地址填 `https://你的项目名.pages.dev/api/shortcut/upload`。
 
-### 方式二：局域网双端同步（Mac 发作业 → iPad 自动同步）
+### 方式二：本地局域网双端同步（Mac 发作业 → iPad 自动同步）
 ```bash
 python3 server.py 8765
 ```
