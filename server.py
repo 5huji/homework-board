@@ -1,19 +1,26 @@
 #!/usr/bin/env python3
 """极简本地服务：静态托管 + 局域网 JSON 状态同步 + 大模型 API 代理（免 CORS）。"""
 
+import base64
 import json
 import os
 import re
 import socket
 import sys
+import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 ROOT_DIR = Path(__file__).resolve().parent
 DATA_FILE = ROOT_DIR / "data.json"
+LOCAL_CONFIG_FILE = ROOT_DIR / "local_config.json"
 DEFAULT_PORT = int(os.environ.get("PORT", "8765"))
+DEFAULT_BASE_URL = "https://llm-cr2rjyo76amzss7b.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+DEFAULT_MODEL = "deepseek-v4.1-flash-1017"
 
 SYSTEM_PROMPT = """你是一个帮助家长整理孩子作业的助手。
 你会收到微信群里老师发的作业文字，或者教室黑板/作业纸的照片（可能是手写粉笔字、左右多栏排版，或带有“语/数/英作”等简称）。
@@ -41,6 +48,77 @@ def write_state(payload: dict):
     tmp = DATA_FILE.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(DATA_FILE)
+
+
+def read_local_config():
+    cfg = {
+        "baseUrl": os.environ.get("HW_BASE_URL", DEFAULT_BASE_URL),
+        "model": os.environ.get("HW_MODEL", DEFAULT_MODEL),
+        "apiKey": os.environ.get("HW_API_KEY", ""),
+    }
+    if LOCAL_CONFIG_FILE.exists():
+        try:
+            saved = json.loads(LOCAL_CONFIG_FILE.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                for k in ("baseUrl", "model", "apiKey"):
+                    if saved.get(k):
+                        cfg[k] = str(saved[k]).strip()
+        except (json.JSONDecodeError, OSError):
+            pass
+    return cfg
+
+
+def write_local_config(payload: dict):
+    cfg = read_local_config()
+    for k in ("baseUrl", "model", "apiKey"):
+        if k in payload and payload[k] is not None:
+            cfg[k] = str(payload[k]).strip()
+    tmp = LOCAL_CONFIG_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(LOCAL_CONFIG_FILE)
+
+
+def detect_image_mime(raw: bytes):
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/jpeg"
+
+
+def append_tasks_to_today(tasks: list, mode: str = "append"):
+    today = datetime.now().strftime("%Y-%m-%d")
+    now_ms = int(time.time() * 1000)
+    state = read_state() or {
+        "updatedAt": 0,
+        "einkMode": False,
+        "stars": 0,
+        "rewardLogs": [],
+        "days": {},
+    }
+    state.setdefault("days", {})
+    new_items = []
+    for idx, t in enumerate(tasks):
+        new_items.append(
+            {
+                "id": f"t_{now_ms}_{idx}",
+                "subject": t.get("subject", "其他"),
+                "title": t.get("title", ""),
+                "estimatedMinutes": int(t.get("estimatedMinutes", 20)),
+                "status": "todo",
+                "elapsedSeconds": 0,
+                "runningStartedAt": None,
+                "completedAt": None,
+                "earnedStars": 0,
+            }
+        )
+    if mode == "replace":
+        state["days"][today] = new_items
+    else:
+        state["days"][today] = state["days"].get(today, []) + new_items
+    state["updatedAt"] = now_ms
+    write_state(state)
+    return today, new_items
 
 
 def split_combined_title(title: str):
@@ -151,25 +229,30 @@ class HomeworkHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _read_json_body(self):
+    def _read_raw_body(self):
         length = int(self.headers.get("Content-Length", "0"))
-        if length <= 0 or length > 10 * 1024 * 1024:
-            raise ValueError("请求体为空或过大")
-        raw = self.rfile.read(length)
-        return json.loads(raw.decode("utf-8"))
+        if length <= 0 or length > 15 * 1024 * 1024:
+            raise ValueError("请求体为空或过大（上限 15MB）")
+        return self.rfile.read(length)
+
+    def _read_json_body(self):
+        return json.loads(self._read_raw_body().decode("utf-8"))
 
     def do_GET(self):
-        if self.path == "/api/state":
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/state":
             state = read_state()
             self._send_json(200, {"ok": True, "state": state})
             return
-        if self.path == "/api/health":
-            self._send_json(200, {"ok": True})
+        if parsed.path == "/api/health":
+            cfg = read_local_config()
+            self._send_json(200, {"ok": True, "hasServerApiKey": bool(cfg.get("apiKey"))})
             return
         super().do_GET()
 
     def do_POST(self):
-        if self.path == "/api/state":
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/state":
             try:
                 body = self._read_json_body()
                 if not isinstance(body, dict) or "state" not in body:
@@ -180,21 +263,81 @@ class HomeworkHandler(SimpleHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": str(exc)})
             return
 
-        if self.path == "/api/parse":
+        if parsed.path == "/api/config":
+            try:
+                body = self._read_json_body()
+                write_local_config(body)
+                self._send_json(200, {"ok": True})
+            except Exception as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+
+        if parsed.path == "/api/parse":
             try:
                 body = self._read_json_body()
                 text = str(body.get("text", "")).strip()
                 image_data_url = str(body.get("imageDataUrl", "")).strip()
                 if not text and not image_data_url:
                     raise ValueError("请提供作业文字或上传作业图片")
+                cfg = read_local_config()
                 tasks = call_llm_parse(
                     text=text,
-                    base_url=str(body.get("baseUrl", "")).strip(),
-                    api_key=str(body.get("apiKey", "")).strip(),
-                    model=str(body.get("model", "")).strip(),
+                    base_url=str(body.get("baseUrl") or cfg["baseUrl"]).strip(),
+                    api_key=str(body.get("apiKey") or cfg["apiKey"]).strip(),
+                    model=str(body.get("model") or cfg["model"]).strip(),
                     image_data_url=image_data_url,
                 )
                 self._send_json(200, {"ok": True, "tasks": tasks})
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="ignore")[:300]
+                self._send_json(502, {"ok": False, "error": f"大模型接口返回 {exc.code}: {detail}"})
+            except Exception as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+
+        if parsed.path == "/api/shortcut/upload":
+            try:
+                qs = parse_qs(parsed.query)
+                mode = (qs.get("mode", ["append"])[0] or "append").strip()
+                raw = self._read_raw_body()
+                ctype = (self.headers.get("Content-Type") or "").lower()
+                text = ""
+                image_data_url = ""
+                if "application/json" in ctype:
+                    body = json.loads(raw.decode("utf-8"))
+                    text = str(body.get("text", "")).strip()
+                    img_b64 = str(body.get("imageBase64", "")).strip()
+                    if img_b64:
+                        image_data_url = img_b64 if img_b64.startswith("data:") else f"data:image/jpeg;base64,{img_b64}"
+                    mode = str(body.get("mode", mode)).strip()
+                else:
+                    # 兼容 iPhone 快捷指令「请求体 = 文件」直接传原始图片二进制
+                    mime = detect_image_mime(raw)
+                    b64 = base64.b64encode(raw).decode("ascii")
+                    image_data_url = f"data:{mime};base64,{b64}"
+
+                cfg = read_local_config()
+                api_key = (self.headers.get("X-API-Key") or qs.get("key", [""])[0] or cfg["apiKey"]).strip()
+                base_url = (self.headers.get("X-Base-URL") or cfg["baseUrl"]).strip()
+                model = (self.headers.get("X-Model") or cfg["model"]).strip()
+                if not api_key:
+                    raise ValueError("本机尚未保存 API Key：请先在网页「设置」点一次保存配置")
+
+                tasks = call_llm_parse(
+                    text=text,
+                    base_url=base_url,
+                    api_key=api_key,
+                    model=model,
+                    image_data_url=image_data_url,
+                )
+                if not tasks:
+                    raise ValueError("未能从图片中识别出作业条目，请换一张清晰图片重试")
+
+                today, saved_items = append_tasks_to_today(tasks, mode=mode)
+                lines = [f"已同步 {len(saved_items)} 项到 iPad（{today}）："]
+                for item in saved_items:
+                    lines.append(f"• {item['subject']}：{item['title']}")
+                self._send_json(200, {"ok": True, "count": len(saved_items), "tasks": saved_items, "summary": "\n".join(lines)})
             except urllib.error.HTTPError as exc:
                 detail = exc.read().decode("utf-8", errors="ignore")[:300]
                 self._send_json(502, {"ok": False, "error": f"大模型接口返回 {exc.code}: {detail}"})

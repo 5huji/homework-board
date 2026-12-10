@@ -84,8 +84,74 @@ def test_build_user_content():
     assert parts[1]["image_url"]["url"] == "data:image/jpeg;base64,abc"
 
 
+def test_shortcut_upload():
+    orig_data = server.DATA_FILE
+    orig_cfg = server.LOCAL_CONFIG_FILE
+    orig_call = server.call_llm_parse
+    tmp_data = Path(__file__).resolve().parent / ".test_shortcut_data.json"
+    tmp_cfg = Path(__file__).resolve().parent / ".test_shortcut_cfg.json"
+    for p in (tmp_data, tmp_cfg):
+        if p.exists():
+            p.unlink()
+    server.DATA_FILE = tmp_data
+    server.LOCAL_CONFIG_FILE = tmp_cfg
+
+    def fake_parse(text, base_url, api_key, model, image_data_url=""):
+        assert api_key == "test-key"
+        assert image_data_url.startswith("data:image/png;base64,")
+        return [
+            {"subject": "语文", "title": "抄作文至⑤本", "estimatedMinutes": 20},
+            {"subject": "数学", "title": "卷子剩下部分", "estimatedMinutes": 25},
+        ]
+
+    server.call_llm_parse = fake_parse
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.HomeworkHandler)
+    port = httpd.server_address[1]
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        cfg_req = urllib.request.Request(
+            f"{base}/api/config",
+            data=json.dumps({"apiKey": "test-key"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(cfg_req) as r:
+            assert json.loads(r.read())["ok"] is True
+
+        # 模拟 iPhone 快捷指令以原始 PNG 二进制流提交
+        fake_png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+        up_req = urllib.request.Request(
+            f"{base}/api/shortcut/upload",
+            data=fake_png,
+            headers={"Content-Type": "image/png"},
+            method="POST",
+        )
+        with urllib.request.urlopen(up_req) as r:
+            res = json.loads(r.read())
+            assert res["ok"] is True
+            assert res["count"] == 2
+            assert "抄作文至⑤本" in res["summary"]
+
+        with urllib.request.urlopen(f"{base}/api/state") as r:
+            st = json.loads(r.read())["state"]
+            day_tasks = next(iter(st["days"].values()))
+            assert len(day_tasks) == 2
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        server.DATA_FILE = orig_data
+        server.LOCAL_CONFIG_FILE = orig_cfg
+        server.call_llm_parse = orig_call
+        for p in (tmp_data, tmp_cfg):
+            if p.exists():
+                p.unlink()
+
+
 if __name__ == "__main__":
     test_extract_json_tasks()
     test_build_user_content()
     test_http_endpoints()
+    test_shortcut_upload()
     print("所有自测通过！")

@@ -673,6 +673,13 @@
             <button id="exportDataBtn" class="btn sm">导出数据备份 JSON</button>
             <button id="resetTodayBtn" class="btn sm danger">清空今日任务</button>
           </div>
+          <hr style="border:none; border-top:1px solid var(--border); margin:16px 0;" />
+          <div style="font-size:14px; font-weight:700; margin-bottom:6px;">iPhone 快捷指令直传接口（免开浏览器）</div>
+          <div class="muted" style="margin-bottom:8px;">在本页点一次「保存配置」后，iPhone 快捷指令直接 POST 图片到下方地址即可自动识图并推送到 iPad：</div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <input id="shortcutApiUrl" type="text" readonly value="" />
+            <button id="copyShortcutUrlBtn" class="btn sm" type="button" style="flex-shrink:0;">复制地址</button>
+          </div>
         </div>
       </div>
     </section>
@@ -1384,6 +1391,12 @@
       document.getElementById("apiBaseUrl").value = cfg.baseUrl;
       document.getElementById("apiModel").value = cfg.model;
       document.getElementById("apiKey").value = cfg.apiKey;
+      const shortcutInput = document.getElementById("shortcutApiUrl");
+      if (shortcutInput) {
+        shortcutInput.value = location.protocol.startsWith("http")
+          ? `${location.origin}/api/shortcut/upload`
+          : "http://<Mac局域网IP>:8765/api/shortcut/upload";
+      }
     }
 
     function compressImageFile(file) {
@@ -1713,9 +1726,28 @@
         apiKey: document.getElementById("apiKey").value.trim()
       };
       localStorage.setItem(API_CONFIG_KEY, JSON.stringify(cfg));
+      if (serverAvailable) {
+        fetch("/api/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(cfg)
+        }).catch(() => {});
+      }
       const el = document.getElementById("apiTestStatus");
       el.className = "status-msg ok";
-      el.textContent = "API 配置已保存在本机。";
+      el.textContent = serverAvailable
+        ? "API 配置已保存在本机与本地服务端（iPhone 快捷指令现在可免填 Key 直传）。"
+        : "API 配置已保存在本机。";
+    };
+
+    document.getElementById("copyShortcutUrlBtn").onclick = async () => {
+      const url = document.getElementById("shortcutApiUrl").value;
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast("已复制快捷指令接口地址");
+      } catch (_) {
+        prompt("请复制快捷指令接口地址：", url);
+      }
     };
 
     document.getElementById("testApiBtn").onclick = async () => {
