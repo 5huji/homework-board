@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""极简本地服务：静态托管 + 局域网 JSON 状态同步 + 大模型 API 代理（免 CORS）。"""
+
+import json
+import os
+import re
+import socket
+import sys
+import urllib.error
+import urllib.request
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent
+DATA_FILE = ROOT_DIR / "data.json"
+DEFAULT_PORT = int(os.environ.get("PORT", "8765"))
+
+SYSTEM_PROMPT = """你是一个帮助家长整理孩子作业的助手。
+你会收到微信群里老师发的作业文字，或者教室黑板/作业纸的照片（可能是手写粉笔字、左右多栏排版，或带有“语/数/英作”等简称）。
+请准确识别并拆分成清晰、可逐项勾选的作业清单。
+规则：
+1. 如果是图片，注意识别多栏布局与手写连笔，把同一条作业的换行内容合并完整（例如“背诵Unit4 所有单词下节课听写”是一条英语作业）。
+2. 【极其重要】同一学科下只要有多个不同任务（例如标了 1. 2. 3. 或用分号隔开的两件事），必须拆成多条独立的 JSON 对象！绝对禁止把“1.卷子剩下部分；2.预习P47”合并在同一条 title 里；并且去掉 title 开头多余的“1.”“2、”序号。
+3. 过滤掉问候语、无关通知、纯签字提醒（但如“预习P47（带圆规、直尺）”这种附带学具提示的作业要完整保留）。
+4. 每条作业归类到学科：语文、数学、英语、科学、其他（“语”归语文，“数”归数学，“英/英作”归英语）。
+5. 为每项作业给出合理的预计完成时间（estimatedMinutes，整数，通常 5~45 分钟）。
+6. 严格只返回 JSON 对象，不要包含 Markdown 代码块或任何多余解释，格式如下：
+{"tasks":[{"subject":"数学","title":"卷子剩下部分","estimatedMinutes":25},{"subject":"数学","title":"预习P47（带圆规、直尺）","estimatedMinutes":15}]}"""
+
+
+def read_state():
+    if not DATA_FILE.exists():
+        return None
+    try:
+        return json.loads(DATA_FILE.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+def write_state(payload: dict):
+    tmp = DATA_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(DATA_FILE)
+
+
+def split_combined_title(title: str):
+    """兜底拆分被模型合并在同一条里的编号子任务（如 '1.xxx；2.yyy'）。"""
+    parts = re.split(r"(?:[;；\n]+\s*|\s+)(?=[1-9][.、)）])", title.strip())
+    cleaned = []
+    for p in parts:
+        item = re.sub(r"^[0-9]+[.、)）\s]+", "", p.strip()).strip(" ;；")
+        if item:
+            cleaned.append(item)
+    return cleaned or [title.strip()]
+
+
+def extract_json_tasks(raw_text: str):
+    """容错提取模型返回的 JSON 中的 tasks 数组。"""
+    text = raw_text.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 2:
+            text = "\n".join(lines[1:-1] if lines[-1].strip().startswith("```") else lines[1:]).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        text = text[start : end + 1]
+    data = json.loads(text)
+    tasks = data.get("tasks", [])
+    cleaned = []
+    for item in tasks:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title", "")).strip()
+        if not title:
+            continue
+        subject = str(item.get("subject", "其他")).strip() or "其他"
+        try:
+            est = int(item.get("estimatedMinutes", 20))
+        except (TypeError, ValueError):
+            est = 20
+        est = max(1, min(180, est))
+        sub_titles = split_combined_title(title)
+        per_est = max(5, round(est / len(sub_titles)))
+        for sub_title in sub_titles:
+            cleaned.append({"subject": subject, "title": sub_title, "estimatedMinutes": per_est})
+    return cleaned
+
+
+def build_user_content(text: str, image_data_url: str = ""):
+    if not image_data_url:
+        return text
+    parts = [
+        {
+            "type": "text",
+            "text": text or "请识别这张作业图片中的全部作业内容，并按学科拆分成清单。",
+        },
+        {
+            "type": "image_url",
+            "image_url": {"url": image_data_url},
+        },
+    ]
+    return parts
+
+
+def call_llm_parse(text: str, base_url: str, api_key: str, model: str, image_data_url: str = ""):
+    if not base_url or not api_key or not model:
+        raise ValueError("缺少 API 配置（Base URL / API Key / Model）")
+    url = base_url.rstrip("/")
+    if not url.endswith("/chat/completions"):
+        url = f"{url}/chat/completions"
+
+    body = {
+        "model": model,
+        "temperature": 0.1,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": build_user_content(text, image_data_url)},
+        ],
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        resp_data = json.loads(resp.read().decode("utf-8"))
+
+    content = resp_data["choices"][0]["message"]["content"]
+    return extract_json_tasks(content)
+
+
+class HomeworkHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(ROOT_DIR), **kwargs)
+
+    def log_message(self, format, *args):
+        # 保持控制台清爽，仅打印 API 异常或显式日志
+        pass
+
+    def _send_json(self, status: int, payload: dict):
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _read_json_body(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if length <= 0 or length > 10 * 1024 * 1024:
+            raise ValueError("请求体为空或过大")
+        raw = self.rfile.read(length)
+        return json.loads(raw.decode("utf-8"))
+
+    def do_GET(self):
+        if self.path == "/api/state":
+            state = read_state()
+            self._send_json(200, {"ok": True, "state": state})
+            return
+        if self.path == "/api/health":
+            self._send_json(200, {"ok": True})
+            return
+        super().do_GET()
+
+    def do_POST(self):
+        if self.path == "/api/state":
+            try:
+                body = self._read_json_body()
+                if not isinstance(body, dict) or "state" not in body:
+                    raise ValueError("缺少 state 字段")
+                write_state(body["state"])
+                self._send_json(200, {"ok": True})
+            except Exception as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+
+        if self.path == "/api/parse":
+            try:
+                body = self._read_json_body()
+                text = str(body.get("text", "")).strip()
+                image_data_url = str(body.get("imageDataUrl", "")).strip()
+                if not text and not image_data_url:
+                    raise ValueError("请提供作业文字或上传作业图片")
+                tasks = call_llm_parse(
+                    text=text,
+                    base_url=str(body.get("baseUrl", "")).strip(),
+                    api_key=str(body.get("apiKey", "")).strip(),
+                    model=str(body.get("model", "")).strip(),
+                    image_data_url=image_data_url,
+                )
+                self._send_json(200, {"ok": True, "tasks": tasks})
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="ignore")[:300]
+                self._send_json(502, {"ok": False, "error": f"大模型接口返回 {exc.code}: {detail}"})
+            except Exception as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+
+        self._send_json(404, {"ok": False, "error": "Not found"})
+
+
+def get_lan_ip():
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(("8.8.8.8", 80))
+        ip = sock.getsockname()[0]
+        sock.close()
+        return ip
+    except OSError:
+        return "127.0.0.1"
+
+
+def main():
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_PORT
+    server = ThreadingHTTPServer(("0.0.0.0", port), HomeworkHandler)
+    lan_ip = get_lan_ip()
+    print(f"作业看板服务已启动：")
+    print(f"  本机访问：http://127.0.0.1:{port}")
+    print(f"  iPad/手机同一 Wi-Fi 访问：http://{lan_ip}:{port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n服务已停止")
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

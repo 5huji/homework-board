@@ -1,0 +1,1786 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="作业看板" />
+  <link rel="manifest" href="manifest.json" />
+  <title>今日作业看板</title>
+  <style>
+    :root {
+      --bg: #f6f5f0;
+      --surface: #ffffff;
+      --surface-soft: #f0efe9;
+      --border: #e1dfd6;
+      --text: #1e2421;
+      --muted: #66706a;
+      --primary: #256847;
+      --primary-soft: #e6f2eb;
+      --warn: #b56511;
+      --warn-soft: #fdf2e4;
+      --danger: #b83b3b;
+      --star: #d49415;
+      --radius: 16px;
+      --shadow: 0 2px 10px rgba(24, 34, 28, 0.05);
+    }
+
+    body.eink {
+      --bg: #ffffff;
+      --surface: #ffffff;
+      --surface-soft: #f4f4f4;
+      --border: #111111;
+      --text: #000000;
+      --muted: #333333;
+      --primary: #000000;
+      --primary-soft: #ebebeb;
+      --warn: #000000;
+      --warn-soft: #e8e8e8;
+      --danger: #000000;
+      --star: #000000;
+      --shadow: none;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    /* 顶部栏 */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: var(--surface);
+      border-bottom: 1.5px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand-title {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .pill.star { color: var(--star); }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .tab-btn, .btn {
+      appearance: none;
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    body.eink .tab-btn, body.eink .btn { transition: none; }
+    .tab-btn.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+    .btn.primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+    .btn.warn {
+      background: var(--warn-soft);
+      border-color: var(--warn);
+      color: var(--warn);
+    }
+    .btn.danger {
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+    .btn.sm { padding: 5px 10px; font-size: 13px; border-radius: 8px; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* 主内容区 */
+    main {
+      flex: 1;
+      padding: 18px 20px;
+      max-width: 1320px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    .view { display: none; }
+    .view.active { display: block; }
+
+    /* 孩子专注屏：iPad 横屏左右分栏 */
+    .kid-layout {
+      display: grid;
+      grid-template-columns: minmax(320px, 46%) 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 820px) {
+      .kid-layout { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 18px;
+    }
+
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+      gap: 8px;
+    }
+    .section-title {
+      font-size: 17px;
+      font-weight: 700;
+      margin: 0;
+    }
+    .muted { color: var(--muted); font-size: 13px; }
+
+    /* 作业清单 */
+    .subject-group { margin-bottom: 14px; }
+    .subject-group:last-child { margin-bottom: 0; }
+    .subject-label {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 6px;
+      padding-left: 4px;
+    }
+    .task-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      margin-bottom: 8px;
+      cursor: pointer;
+    }
+    .task-item.selected {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+    .task-item.done {
+      opacity: 0.72;
+      background: var(--surface-soft);
+    }
+    .task-check {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 2px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .task-item.done .task-check {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+    .task-item.running .task-check {
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+    .task-body { flex: 1; min-width: 0; }
+    .task-title {
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 1.35;
+      word-break: break-word;
+    }
+    .task-item.done .task-title { text-decoration: line-through; }
+    .task-meta {
+      margin-top: 4px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .badge {
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      font-weight: 600;
+    }
+    .badge.running {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+    .badge.overtime {
+      background: var(--warn-soft);
+      border-color: var(--warn);
+      color: var(--warn);
+    }
+
+    /* 计时器卡片 */
+    .timer-card {
+      text-align: center;
+      padding: 28px 24px;
+      position: sticky;
+      top: 16px;
+    }
+    .timer-subject {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      background: var(--primary-soft);
+      color: var(--primary);
+      border: 1px solid var(--primary);
+      margin-bottom: 10px;
+    }
+    .timer-task-title {
+      font-size: 24px;
+      font-weight: 700;
+      margin: 0 0 18px;
+      line-height: 1.35;
+    }
+    .pomodoro-wrap {
+      position: relative;
+      width: 236px;
+      height: 236px;
+      margin: 6px auto 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .pomodoro-svg {
+      width: 236px;
+      height: 236px;
+      transform: rotate(-90deg);
+    }
+    .pomo-track {
+      fill: none;
+      stroke: var(--surface-soft);
+      stroke-width: 14;
+    }
+    body.eink .pomo-track {
+      stroke: #e0e0e0;
+    }
+    .pomo-ring {
+      fill: none;
+      stroke: var(--primary);
+      stroke-width: 14;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 0.5s linear;
+    }
+    .pomo-ring.overtime { stroke: var(--warn); }
+    body.eink .pomo-ring { transition: none; stroke: #000000; }
+    .pomo-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      text-align: center;
+    }
+    .pomo-icon {
+      font-size: 40px;
+      line-height: 1;
+      margin-bottom: 8px;
+    }
+    .pomo-main-text {
+      font-size: 22px;
+      font-weight: 800;
+      line-height: 1.2;
+      font-variant-numeric: tabular-nums;
+    }
+    .pomo-sub-text {
+      margin-top: 6px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .pomo-dots {
+      margin-top: 6px;
+      font-size: 15px;
+      letter-spacing: 3px;
+    }
+    .subtle-toggle {
+      background: none;
+      border: none;
+      color: var(--muted);
+      font-size: 12px;
+      cursor: pointer;
+      margin-top: 14px;
+      text-decoration: underline;
+    }
+
+    .timer-actions {
+      display: flex;
+      justify-content: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+    .timer-actions .btn {
+      min-width: 156px;
+      padding: 15px 22px;
+      font-size: 18px;
+      border-radius: 14px;
+    }
+
+    .summary-banner {
+      margin-top: 16px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: var(--primary-soft);
+      border: 1.5px solid var(--primary);
+      text-align: left;
+    }
+
+    /* 家长发作业 */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+    @media (max-width: 860px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    textarea, input[type="text"], input[type="password"], input[type="number"], select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 14px;
+      font-family: inherit;
+    }
+    textarea { min-height: 150px; resize: vertical; line-height: 1.55; }
+
+    .upload-box {
+      border: 1.5px dashed var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 12px;
+      background: var(--surface-soft);
+      text-align: center;
+      cursor: pointer;
+    }
+    .upload-box.has-image { text-align: left; }
+    .upload-preview {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .upload-preview img {
+      max-height: 120px;
+      max-width: 200px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      object-fit: cover;
+    }
+
+    .draft-row {
+      display: grid;
+      grid-template-columns: 88px 1fr 76px 36px;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .row-actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+    .status-msg {
+      margin-top: 10px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .status-msg.err { color: var(--danger); font-weight: 600; }
+    .status-msg.ok { color: var(--primary); font-weight: 600; }
+
+    /* 历史复盘 */
+    .history-day {
+      margin-bottom: 16px;
+    }
+    .bar-row {
+      display: grid;
+      grid-template-columns: 56px 1fr 78px;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 6px;
+      font-size: 13px;
+    }
+    .bar-track {
+      height: 10px;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      background: var(--primary);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      margin-top: 10px;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; }
+
+    /* 设置表单 */
+    .form-field { margin-bottom: 12px; }
+    .form-field label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 5px;
+    }
+    .preset-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+
+    /* 庆祝画布与轻提示 */
+    #confettiCanvas {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 999;
+    }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%);
+      background: var(--text);
+      color: #ffffff;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 14px;
+      font-weight: 600;
+      z-index: 1000;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <canvas id="confettiCanvas"></canvas>
+  <div id="toast" class="toast"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-title">今日作业看板</span>
+      <span id="todayDatePill" class="pill"></span>
+      <span id="progressPill" class="pill">进度 0/0</span>
+      <span id="totalTimePill" class="pill">今日耗时 00:00</span>
+      <span id="starPill" class="pill star">⭐ 0</span>
+    </div>
+    <nav class="nav">
+      <button class="tab-btn active" data-view="kid">孩子专注屏</button>
+      <button class="tab-btn" data-view="parent">家长发作业</button>
+      <button class="tab-btn" data-view="history">历史复盘</button>
+      <button class="tab-btn" data-view="settings">设置</button>
+      <button id="einkToggle" class="tab-btn" title="切换黑白高对比护眼模式">墨水屏模式</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- 1. 孩子专注屏 -->
+    <section id="view-kid" class="view active">
+      <div class="kid-layout">
+        <div class="card">
+          <div class="section-head">
+            <h2 class="section-title">今日作业清单</h2>
+            <span id="syncBadge" class="muted">本地模式</span>
+          </div>
+          <div id="taskListContainer"></div>
+        </div>
+
+        <div class="card timer-card" id="timerPanel"></div>
+      </div>
+    </section>
+
+    <!-- 2. 家长发作业 -->
+    <section id="view-parent" class="view">
+      <div class="grid-2">
+        <div class="card">
+          <div class="section-head">
+            <h2 class="section-title">第一步：上传黑板照片或粘贴微信文字</h2>
+            <button id="fillSampleBtn" class="btn sm">填入示例文字</button>
+          </div>
+          <div id="imageUploadBox" class="upload-box" title="点击选择图片，或直接按 Ctrl+V / Cmd+V 粘贴微信截图">
+            <input id="imageFileInput" type="file" accept="image/*" style="display:none;" />
+            <div id="imagePlaceholder">
+              <div style="font-weight:600; font-size:14px;">📷 点击上传/拍照选择黑板作业图（或直接 Ctrl+V / Cmd+V 粘贴截图）</div>
+              <div class="muted" style="margin-top:4px;">支持双栏黑板粉笔字识别，需在「设置」配置支持识图的视觉模型（如通义千问 / 智谱 / Gemini）</div>
+            </div>
+            <div id="imagePreviewWrap" class="upload-preview" style="display:none;">
+              <img id="imagePreviewEl" alt="作业图片预览" />
+              <div style="flex:1; min-width:140px;">
+                <div id="imageInfoText" style="font-size:13px; font-weight:600; margin-bottom:6px;">已加载作业图片</div>
+                <button id="removeImageBtn" class="btn sm danger" type="button">移除图片</button>
+              </div>
+            </div>
+          </div>
+          <textarea id="rawHomeworkInput" placeholder="也可以直接粘贴微信群文字，或作为图片的补充说明...&#10;&#10;例如：&#10;语文：1. 练字1页 2. 背诵古诗《静夜思》&#10;数学：计算小超市第12页，错题订正"></textarea>
+          <div class="row-actions">
+            <button id="aiParseBtn" class="btn primary">AI 智能识图/拆分</button>
+            <button id="localParseBtn" class="btn">仅文字本地拆分</button>
+            <button id="clearRawBtn" class="btn">清空</button>
+          </div>
+          <div id="parseStatus" class="status-msg"></div>
+        </div>
+
+        <div class="card">
+          <div class="section-head">
+            <h2 class="section-title">第二步：核对并发布到今日清单</h2>
+            <button id="addDraftRowBtn" class="btn sm">+ 手动加一项</button>
+          </div>
+          <div id="draftListContainer"></div>
+          <div class="row-actions">
+            <button id="publishAppendBtn" class="btn primary">追加到今日清单</button>
+            <button id="publishReplaceBtn" class="btn warn">覆盖今日清单</button>
+          </div>
+          <div class="status-msg">提示：每项的“预计分钟”用于超时温和提醒，孩子实际写完后会记录真实耗时。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 历史复盘与星星兑换 -->
+    <section id="view-history" class="view">
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="section-head">
+          <h2 class="section-title">星星积分与奖励兑换</h2>
+          <span id="historyStarBalance" class="pill star">当前余额 ⭐ 0</span>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+          <input id="rewardNameInput" type="text" placeholder="奖励内容（如：看20分钟动画片 / 周末冰淇淋）" style="flex:1; min-width:200px;" />
+          <input id="rewardCostInput" type="number" min="1" value="5" style="width:96px;" />
+          <button id="redeemBtn" class="btn primary">兑换扣星</button>
+        </div>
+        <div id="rewardLogList" style="margin-top:12px;"></div>
+      </div>
+
+      <div id="historyListContainer"></div>
+    </section>
+
+    <!-- 4. 设置与 iPad 指引 -->
+    <section id="view-settings" class="view">
+      <div class="grid-2">
+        <div class="card">
+          <div class="section-head">
+            <h2 class="section-title">大模型 API 配置（用于智能拆作业）</h2>
+          </div>
+          <div class="preset-row">
+            <button class="btn sm preset-btn" data-preset="default_bailian">默认百炼 (已配)</button>
+            <button class="btn sm preset-btn" data-preset="qwen_vl">通义千问识图</button>
+            <button class="btn sm preset-btn" data-preset="zhipu_vl">智谱免费识图</button>
+            <button class="btn sm preset-btn" data-preset="gemini">Gemini 识图</button>
+          </div>
+          <div class="form-field">
+            <label for="apiBaseUrl">Base URL（OpenAI 兼容接口地址）</label>
+            <input id="apiBaseUrl" type="text" placeholder="https://llm-cr2rjyo76amzss7b.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" />
+          </div>
+          <div class="form-field">
+            <label for="apiModel">模型名称（Model）</label>
+            <input id="apiModel" type="text" placeholder="deepseek-v4.1-flash-1017" />
+          </div>
+          <div class="form-field">
+            <label for="apiKey">API Key（仅保存在本机浏览器，不上传仓库）</label>
+            <input id="apiKey" type="password" placeholder="sk-..." />
+          </div>
+          <div class="row-actions">
+            <button id="saveApiBtn" class="btn primary">保存配置</button>
+            <button id="testApiBtn" class="btn">测试识别</button>
+            <button id="copyShareLinkBtn" class="btn" title="生成带密钥的一次性导入链接，私发给家人点一次即可免配置">复制家人免配置链接</button>
+          </div>
+          <div id="apiTestStatus" class="status-msg"></div>
+        </div>
+
+        <div class="card">
+          <div class="section-head">
+            <h2 class="section-title">iPad Air 4 桌面专用模式指南</h2>
+          </div>
+          <ol style="line-height: 1.75; padding-left: 20px; margin-top: 6px; font-size: 14px;">
+            <li><strong>局域网打开</strong>：iPad 与 Mac 连同一 Wi-Fi，用 Safari 打开终端提示的局域网网址。</li>
+            <li><strong>变身独立 App</strong>：点 Safari 右上角「分享 → 添加到主屏幕」，从桌面图标启动即全屏无地址栏。</li>
+            <li><strong>锁死防切屏</strong>：在 iPad「设置 → 辅助功能 → 引导式访问」中开启；打开作业看板后<strong>连按三下电源键</strong>锁定，孩子无法切去其他 App。</li>
+            <li><strong>护眼常亮</strong>：点右上角「墨水屏模式」可切为黑白高对比；正在计时时页面会自动申请屏幕常亮。</li>
+          </ol>
+          <div class="row-actions" style="margin-top: 18px;">
+            <button id="exportDataBtn" class="btn sm">导出数据备份 JSON</button>
+            <button id="resetTodayBtn" class="btn sm danger">清空今日任务</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const STORAGE_KEY = "homework_board_state_v1";
+    const API_CONFIG_KEY = "homework_board_api_v1";
+    const SUBJECTS = ["语文", "数学", "英语", "科学", "其他"];
+
+    const DEFAULT_API_CONFIG = {
+      baseUrl: "https://llm-cr2rjyo76amzss7b.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+      model: "deepseek-v4.1-flash-1017"
+    };
+
+    const PRESETS = {
+      default_bailian: { ...DEFAULT_API_CONFIG },
+      qwen_vl: { baseUrl: DEFAULT_API_CONFIG.baseUrl, model: "qwen-vl-plus" },
+      zhipu_vl: { baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4v-flash" },
+      gemini: { baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash" }
+    };
+
+    const SAMPLE_WECHAT = `各位家长晚上好，辛苦监督孩子完成今天作业：
+语文：
+1、抄写第10课生字每个3遍
+2、背诵《古诗二首》并打卡
+3、课外阅读20分钟
+数学：
+1. 完成《计算小超市》第18-19页
+2. 订正昨天的单元练习错题
+英语：
+听读Unit 4课文15分钟，抄写新单词两遍
+另外明天记得带跳绳，谢谢配合！`;
+
+    let state = loadLocalState();
+    let draftTasks = [];
+    let selectedTaskId = null;
+    let uploadedImageDataUrl = "";
+    let showNumericTimer = false;
+    let serverAvailable = false;
+    let wakeLock = null;
+    let activeView = "kid";
+
+    function todayKey() {
+      const d = new Date();
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    }
+
+    function createDefaultState() {
+      return {
+        updatedAt: 0,
+        einkMode: false,
+        stars: 0,
+        rewardLogs: [],
+        days: {}
+      };
+    }
+
+    function loadLocalState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === "object") {
+            return { ...createDefaultState(), ...parsed, days: parsed.days || {}, rewardLogs: parsed.rewardLogs || [] };
+          }
+        }
+      } catch (_) {}
+      return createDefaultState();
+    }
+
+    function getDayTasks(dateStr = todayKey()) {
+      if (!state.days[dateStr]) state.days[dateStr] = [];
+      return state.days[dateStr];
+    }
+
+    function getTaskElapsed(task, now = Date.now()) {
+      let sec = task.elapsedSeconds || 0;
+      if (task.runningStartedAt) {
+        sec += Math.max(0, Math.floor((now - task.runningStartedAt) / 1000));
+      }
+      return sec;
+    }
+
+    function formatClock(totalSec) {
+      const s = Math.max(0, Math.floor(totalSec));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      if (h > 0) {
+        return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+      }
+      return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+    }
+
+    function formatHumanDuration(totalSec) {
+      const s = Math.max(0, Math.floor(totalSec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      if (m === 0) return `${r}秒`;
+      if (r === 0) return `${m}分`;
+      return `${m}分${r}秒`;
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.remove("show"), 2200);
+    }
+
+    function saveState(syncServer = true) {
+      state.updatedAt = Date.now();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if (syncServer && serverAvailable) {
+        fetch("/api/state", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ state })
+        }).catch(() => {});
+      }
+    }
+
+    async function initServerSync() {
+      if (location.protocol === "file:") return;
+      try {
+        const res = await fetch("/api/state", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        serverAvailable = true;
+        document.getElementById("syncBadge").textContent = "局域网已连接同步";
+        if (data.state && (data.state.updatedAt || 0) > (state.updatedAt || 0)) {
+          state = { ...createDefaultState(), ...data.state };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          applyTheme();
+          renderAll();
+        } else if (!data.state && Object.keys(state.days).length > 0) {
+          saveState(true);
+        }
+      } catch (_) {
+        serverAvailable = false;
+      }
+    }
+
+    async function pollServerState() {
+      if (!serverAvailable) return;
+      try {
+        const res = await fetch("/api/state", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.state && (data.state.updatedAt || 0) > (state.updatedAt || 0)) {
+          state = { ...createDefaultState(), ...data.state };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          applyTheme();
+          renderAll();
+        }
+      } catch (_) {}
+    }
+
+    function applyTheme() {
+      document.body.classList.toggle("eink", Boolean(state.einkMode));
+      const btn = document.getElementById("einkToggle");
+      btn.classList.toggle("active", Boolean(state.einkMode));
+      btn.textContent = state.einkMode ? "退出墨水屏" : "墨水屏模式";
+    }
+
+    async function updateWakeLock() {
+      const running = getDayTasks().some(t => t.runningStartedAt);
+      if (!("wakeLock" in navigator)) return;
+      try {
+        if (running && !wakeLock) {
+          wakeLock = await navigator.wakeLock.request("screen");
+          wakeLock.addEventListener("release", () => { wakeLock = null; });
+        } else if (!running && wakeLock) {
+          await wakeLock.release();
+          wakeLock = null;
+        }
+      } catch (_) {}
+    }
+
+    function pauseAllRunning(now = Date.now()) {
+      const tasks = getDayTasks();
+      let changed = false;
+      for (const t of tasks) {
+        if (t.runningStartedAt) {
+          t.elapsedSeconds = getTaskElapsed(t, now);
+          t.runningStartedAt = null;
+          changed = true;
+        }
+      }
+      return changed;
+    }
+
+    function ensureSelectedTask() {
+      const tasks = getDayTasks();
+      if (tasks.length === 0) {
+        selectedTaskId = null;
+        return null;
+      }
+      const running = tasks.find(t => t.runningStartedAt);
+      if (running && !selectedTaskId) {
+        selectedTaskId = running.id;
+        return running;
+      }
+      const found = tasks.find(t => t.id === selectedTaskId);
+      if (found) return found;
+      const firstTodo = tasks.find(t => t.status !== "done");
+      selectedTaskId = (firstTodo || tasks[0]).id;
+      return firstTodo || tasks[0];
+    }
+
+    function selectTask(taskId) {
+      if (selectedTaskId === taskId) return;
+      const tasks = getDayTasks();
+      const currentRunning = tasks.find(t => t.runningStartedAt);
+      if (currentRunning && currentRunning.id !== taskId) {
+        pauseAllRunning();
+        saveState();
+      }
+      selectedTaskId = taskId;
+      renderKidView();
+      updateWakeLock();
+    }
+
+    function toggleStartPause(taskId) {
+      const tasks = getDayTasks();
+      const task = tasks.find(t => t.id === taskId);
+      if (!task || task.status === "done") return;
+      const now = Date.now();
+      if (task.runningStartedAt) {
+        task.elapsedSeconds = getTaskElapsed(task, now);
+        task.runningStartedAt = null;
+      } else {
+        pauseAllRunning(now);
+        task.runningStartedAt = now;
+        task.status = "in_progress";
+      }
+      saveState();
+      renderHeaderStats();
+      renderKidView();
+      updateWakeLock();
+    }
+
+    function completeTask(taskId) {
+      const tasks = getDayTasks();
+      const task = tasks.find(t => t.id === taskId);
+      if (!task || task.status === "done") return;
+      const now = Date.now();
+      task.elapsedSeconds = getTaskElapsed(task, now);
+      task.runningStartedAt = null;
+      task.status = "done";
+      task.completedAt = now;
+
+      const onTime = task.elapsedSeconds <= (task.estimatedMinutes || 20) * 60;
+      const earned = onTime ? 2 : 1;
+      task.earnedStars = earned;
+      state.stars = (state.stars || 0) + earned;
+
+      saveState();
+      if (!state.einkMode) launchConfetti();
+
+      const nextTodo = tasks.find(t => t.status !== "done");
+      if (nextTodo) {
+        selectedTaskId = nextTodo.id;
+        showToast(`太棒了！完成「${task.title}」，获得 +${earned} ⭐`);
+      } else {
+        showToast(`今日全部作业已完成！共获奖励 +${earned} ⭐`);
+      }
+      renderAll();
+      updateWakeLock();
+    }
+
+    function reopenTask(taskId) {
+      const tasks = getDayTasks();
+      const task = tasks.find(t => t.id === taskId);
+      if (!task || task.status !== "done") return;
+      const refund = task.earnedStars || 0;
+      state.stars = Math.max(0, (state.stars || 0) - refund);
+      task.earnedStars = 0;
+      task.status = task.elapsedSeconds > 0 ? "in_progress" : "todo";
+      task.completedAt = null;
+      selectedTaskId = task.id;
+      saveState();
+      renderAll();
+      showToast("已重新开启该项作业");
+    }
+
+    /* 本地规则兜底解析微信群文本 */
+    function parseHomeworkLocally(rawText) {
+      const lines = rawText
+        .split(/\r?\n/)
+        .map(l => l.trim())
+        .filter(Boolean);
+
+      const subjectRegex = /^(语文|数学|英语|科学|道德与法治|道法|物理|化学|历史|地理|生物|体育|音乐|美术)[：:\s]*(.*)$/;
+      const ignoreRegex = /(各位家长|晚上好|下午好|上午好|辛苦|谢谢配合|请签字|记得带|明天穿|校服|红领巾|家长群|收到请回复)/;
+
+      let currentSubject = "其他";
+      const result = [];
+
+      for (const line of lines) {
+        const subMatch = line.match(subjectRegex);
+        if (subMatch) {
+          const rawSub = subMatch[1];
+          currentSubject = SUBJECTS.includes(rawSub) ? rawSub : "其他";
+          const rest = subMatch[2].trim();
+          if (!rest) continue;
+          extractSubItems(rest, currentSubject, result);
+          continue;
+        }
+        if (ignoreRegex.test(line) && !/[1-9一二三四五][.、)）]/.test(line)) {
+          continue;
+        }
+        extractSubItems(line, currentSubject, result);
+      }
+      return result;
+    }
+
+    function extractSubItems(text, subject, out) {
+      // 支持同一行里有 "1. xxx 2. yyy" 的拆分
+      const parts = text.split(/(?=(?:^|\s)[1-9][.、)）])/).map(s => s.trim()).filter(Boolean);
+      for (const p of parts) {
+        const cleaned = p.replace(/^[0-9一二三四五六七八九十]+[.、)）\s]+/, "").replace(/^[-•·]\s*/, "").trim();
+        if (!cleaned || cleaned.length < 2) continue;
+        const minMatch = cleaned.match(/(\d+)\s*分钟/);
+        const est = minMatch ? Math.max(5, Math.min(120, parseInt(minMatch[1], 10))) : 20;
+        out.push({ subject, title: cleaned, estimatedMinutes: est });
+      }
+    }
+
+    function renderHeaderStats() {
+      const tasks = getDayTasks();
+      const doneCount = tasks.filter(t => t.status === "done").length;
+      const totalSec = tasks.reduce((sum, t) => sum + getTaskElapsed(t), 0);
+      const allDone = tasks.length > 0 && doneCount === tasks.length;
+
+      document.getElementById("todayDatePill").textContent = todayKey();
+      document.getElementById("progressPill").textContent = `进度 ${doneCount}/${tasks.length}`;
+      const totalEl = document.getElementById("totalTimePill");
+      // 孩子专注屏进行中默认隐藏跳动总耗时，减少压迫感；全部完成、手动开启或切换其他页时显示
+      if (activeView === "kid" && !allDone && !showNumericTimer) {
+        totalEl.style.display = "none";
+      } else {
+        totalEl.style.display = "inline-flex";
+        totalEl.textContent = `今日总用时 ${formatHumanDuration(totalSec)}`;
+      }
+      document.getElementById("starPill").textContent = `⭐ ${state.stars || 0}`;
+    }
+
+    function renderKidView() {
+      const tasks = getDayTasks();
+      const listEl = document.getElementById("taskListContainer");
+      const timerEl = document.getElementById("timerPanel");
+
+      if (tasks.length === 0) {
+        listEl.innerHTML = `<div style="padding:32px 12px; text-align:center;">
+          <p style="font-size:16px; font-weight:600; margin:0 0 8px;">今天还没有布置作业</p>
+          <p class="muted" style="margin:0 0 16px;">点上方「家长发作业」，把微信群文字粘贴进来一键拆分</p>
+          <button class="btn primary" id="goParentEmptyBtn">去发今日作业</button>
+        </div>`;
+        listEl.querySelector("#goParentEmptyBtn").onclick = () => switchView("parent");
+
+        timerEl.innerHTML = `<div style="padding:48px 16px;">
+          <div style="font-size:44px; margin-bottom:10px;">📝</div>
+          <h3 style="margin:0 0 8px;">准备开始今天的专注学习</h3>
+          <p class="muted">发布作业后，点击左侧任意一项即可开始计时。</p>
+        </div>`;
+        return;
+      }
+
+      const current = ensureSelectedTask();
+      const grouped = {};
+      for (const t of tasks) {
+        const sub = t.subject || "其他";
+        if (!grouped[sub]) grouped[sub] = [];
+        grouped[sub].push(t);
+      }
+
+      const subjectOrder = [...SUBJECTS, ...Object.keys(grouped).filter(s => !SUBJECTS.includes(s))];
+      let html = "";
+      for (const sub of subjectOrder) {
+        const items = grouped[sub];
+        if (!items || items.length === 0) continue;
+        html += `<div class="subject-group"><div class="subject-label">${escapeHtml(sub)}（${items.filter(i => i.status === "done").length}/${items.length}）</div>`;
+        for (const t of items) {
+          const isSelected = current && current.id === t.id;
+          const isDone = t.status === "done";
+          const isRunning = Boolean(t.runningStartedAt);
+          const elapsed = getTaskElapsed(t);
+          const overtime = elapsed > (t.estimatedMinutes || 20) * 60;
+          const cls = ["task-item", isSelected ? "selected" : "", isDone ? "done" : "", isRunning ? "running" : ""].filter(Boolean).join(" ");
+          html += `
+            <div class="${cls}" data-task-id="${t.id}">
+              <div class="task-check">${isDone ? "✓" : (isRunning ? "▶" : "")}</div>
+              <div class="task-body">
+                <div class="task-title">${escapeHtml(t.title)}</div>
+                <div class="task-meta">
+                  <span class="badge">预计 ${t.estimatedMinutes || 20} 分</span>
+                  ${isRunning ? `<span class="badge running">${showNumericTimer ? `计时中 ${formatClock(elapsed)}` : "🍅 专注中"}</span>` : ""}
+                  ${isDone ? `<span class="badge ${overtime ? "overtime" : ""}">用时 ${formatHumanDuration(elapsed)}</span>` : ""}
+                  ${!isRunning && !isDone && elapsed > 0 ? `<span class="badge">${showNumericTimer ? `已用 ${formatHumanDuration(elapsed)}` : "已暂停"}</span>` : ""}
+                  ${isDone && t.earnedStars ? `<span class="badge">+${t.earnedStars}⭐</span>` : ""}
+                </div>
+              </div>
+            </div>`;
+        }
+        html += `</div>`;
+      }
+      listEl.innerHTML = html;
+      listEl.querySelectorAll(".task-item").forEach(el => {
+        el.onclick = () => selectTask(el.dataset.taskId);
+      });
+
+      // 渲染右侧无压番茄圆环面板
+      const allDone = tasks.every(t => t.status === "done");
+      const elapsed = getTaskElapsed(current);
+      const estSec = (current.estimatedMinutes || 20) * 60;
+      const radius = 98;
+      const circumference = 2 * Math.PI * radius;
+      const ratio = Math.min(1, elapsed / Math.max(1, estSec));
+      const dashOffset = circumference * (1 - ratio);
+      const isOvertime = elapsed > estSec;
+      const isRunning = Boolean(current.runningStartedAt);
+      const isDone = current.status === "done";
+      const completedPomos = Math.floor(elapsed / (25 * 60));
+
+      let centerIcon = "🍅";
+      let centerMain = "准备开始";
+      let centerSub = `参考节奏约 ${current.estimatedMinutes || 20} 分钟`;
+      if (isDone) {
+        centerIcon = "🎉";
+        centerMain = formatHumanDuration(elapsed);
+        centerSub = isOvertime ? "认真完成了这项作业" : "按时完成，效率很棒！";
+      } else if (isRunning) {
+        centerIcon = "🍅";
+        centerMain = showNumericTimer ? formatClock(elapsed) : "专注进行中";
+        centerSub = isOvertime ? "正在认真钻研中，不着急" : "跟着节奏慢慢写";
+      } else if (elapsed > 0) {
+        centerIcon = "⏸";
+        centerMain = showNumericTimer ? formatClock(elapsed) : "休息一下";
+        centerSub = "准备好再继续";
+      }
+
+      let summaryHtml = "";
+      if (allDone) {
+        const totalSec = tasks.reduce((s, t) => s + getTaskElapsed(t), 0);
+        const totalStars = tasks.reduce((s, t) => s + (t.earnedStars || 0), 0);
+        summaryHtml = `
+          <div class="summary-banner">
+            <strong>今日作业全部完成！</strong><br/>
+            共完成 ${tasks.length} 项作业，总用时 <strong>${formatHumanDuration(totalSec)}</strong>，今日获得 <strong>+${totalStars} ⭐</strong>。
+          </div>`;
+      }
+
+      timerEl.innerHTML = `
+        <div class="timer-subject">${escapeHtml(current.subject || "其他")}</div>
+        <h2 class="timer-task-title">${escapeHtml(current.title)}</h2>
+        <div class="pomodoro-wrap">
+          <svg class="pomodoro-svg" viewBox="0 0 236 236">
+            <circle class="pomo-track" cx="118" cy="118" r="${radius}"></circle>
+            <circle id="livePomoRing" class="pomo-ring ${isOvertime ? "overtime" : ""}" cx="118" cy="118" r="${radius}"
+              stroke-dasharray="${circumference.toFixed(2)}"
+              stroke-dashoffset="${(isDone ? 0 : dashOffset).toFixed(2)}"></circle>
+          </svg>
+          <div class="pomo-center">
+            <div class="pomo-icon">${centerIcon}</div>
+            <div id="livePomoMain" class="pomo-main-text">${centerMain}</div>
+            <div id="livePomoSub" class="pomo-sub-text">${centerSub}</div>
+            <div id="livePomoDots" class="pomo-dots">${completedPomos > 0 ? "🍅".repeat(Math.min(5, completedPomos)) : ""}</div>
+          </div>
+        </div>
+        <div class="timer-actions">
+          ${isDone
+            ? `<button class="btn" id="reopenBtn">重新开启该项</button>`
+            : `<button class="btn ${isRunning ? "warn" : "primary"}" id="startPauseBtn">${isRunning ? "暂停一下" : (elapsed > 0 ? "继续专注" : "开始写作业")}</button>
+               <button class="btn primary" id="completeBtn">我写完了 ✓</button>`
+          }
+        </div>
+        ${!isDone ? `<button class="subtle-toggle" id="toggleNumericBtn">${showNumericTimer ? "隐藏计时数字（切回无压番茄模式）" : "家长查看当前计时数字"}</button>` : ""}
+        ${summaryHtml}
+      `;
+
+      if (isDone) {
+        timerEl.querySelector("#reopenBtn").onclick = () => reopenTask(current.id);
+      } else {
+        timerEl.querySelector("#startPauseBtn").onclick = () => toggleStartPause(current.id);
+        timerEl.querySelector("#completeBtn").onclick = () => completeTask(current.id);
+        timerEl.querySelector("#toggleNumericBtn").onclick = () => {
+          showNumericTimer = !showNumericTimer;
+          renderHeaderStats();
+          renderKidView();
+        };
+      }
+    }
+
+    function tickClock() {
+      const tasks = getDayTasks();
+      const running = tasks.find(t => t.runningStartedAt);
+      if (!running) return;
+      renderHeaderStats();
+      if (activeView !== "kid") return;
+
+      const current = tasks.find(t => t.id === selectedTaskId);
+      if (current && current.id === running.id) {
+        const elapsed = getTaskElapsed(current);
+        const estSec = (current.estimatedMinutes || 20) * 60;
+        const radius = 98;
+        const circumference = 2 * Math.PI * radius;
+        const ratio = Math.min(1, elapsed / Math.max(1, estSec));
+        const isOvertime = elapsed > estSec;
+        const completedPomos = Math.floor(elapsed / (25 * 60));
+
+        const ringEl = document.getElementById("livePomoRing");
+        const mainEl = document.getElementById("livePomoMain");
+        const subEl = document.getElementById("livePomoSub");
+        const dotsEl = document.getElementById("livePomoDots");
+        if (ringEl) {
+          ringEl.setAttribute("stroke-dashoffset", (circumference * (1 - ratio)).toFixed(2));
+          ringEl.classList.toggle("overtime", isOvertime);
+        }
+        if (mainEl) {
+          mainEl.textContent = showNumericTimer ? formatClock(elapsed) : "专注进行中";
+        }
+        if (subEl) {
+          subEl.textContent = isOvertime ? "正在认真钻研中，不着急" : "跟着节奏慢慢写";
+        }
+        if (dotsEl) {
+          dotsEl.textContent = completedPomos > 0 ? "🍅".repeat(Math.min(5, completedPomos)) : "";
+        }
+      }
+      const runningBadge = document.querySelector(`.task-item[data-task-id="${running.id}"] .badge.running`);
+      if (runningBadge) {
+        runningBadge.textContent = showNumericTimer ? `计时中 ${formatClock(getTaskElapsed(running))}` : "🍅 专注中";
+      }
+    }
+
+    /* 家长发作业草稿渲染 */
+    function renderDraftList() {
+      const container = document.getElementById("draftListContainer");
+      if (draftTasks.length === 0) {
+        container.innerHTML = `<p class="muted" style="padding:18px 0;">左侧粘贴微信群作业后点击「AI 智能拆分」，或点右上角手动添加。</p>`;
+        return;
+      }
+      container.innerHTML = draftTasks.map((t, idx) => `
+        <div class="draft-row" data-idx="${idx}">
+          <select class="draft-subject">
+            ${SUBJECTS.map(s => `<option value="${s}" ${t.subject === s ? "selected" : ""}>${s}</option>`).join("")}
+          </select>
+          <input type="text" class="draft-title" value="${escapeAttr(t.title)}" placeholder="作业内容" />
+          <input type="number" class="draft-min" min="1" max="180" value="${t.estimatedMinutes || 20}" title="预计分钟" />
+          <button class="btn sm danger draft-del" title="删除">×</button>
+        </div>
+      `).join("");
+
+      container.querySelectorAll(".draft-row").forEach(row => {
+        const i = Number(row.dataset.idx);
+        row.querySelector(".draft-subject").onchange = e => { draftTasks[i].subject = e.target.value; };
+        row.querySelector(".draft-title").oninput = e => { draftTasks[i].title = e.target.value; };
+        row.querySelector(".draft-min").oninput = e => { draftTasks[i].estimatedMinutes = Math.max(1, parseInt(e.target.value || "20", 10)); };
+        row.querySelector(".draft-del").onclick = () => {
+          draftTasks.splice(i, 1);
+          renderDraftList();
+        };
+      });
+    }
+
+    function publishDrafts(mode) {
+      const valid = draftTasks
+        .map(t => ({
+          id: `t_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          subject: t.subject || "其他",
+          title: String(t.title || "").trim(),
+          estimatedMinutes: Math.max(1, parseInt(t.estimatedMinutes || 20, 10)),
+          status: "todo",
+          elapsedSeconds: 0,
+          runningStartedAt: null,
+          completedAt: null,
+          earnedStars: 0
+        }))
+        .filter(t => t.title);
+
+      if (valid.length === 0) {
+        showToast("请先识别或添加至少一项作业");
+        return;
+      }
+      const key = todayKey();
+      if (mode === "replace") {
+        state.days[key] = valid;
+        selectedTaskId = valid[0].id;
+      } else {
+        state.days[key] = [...getDayTasks(key), ...valid];
+        if (!selectedTaskId) selectedTaskId = valid[0].id;
+      }
+      draftTasks = [];
+      saveState();
+      renderAll();
+      switchView("kid");
+      showToast(`已发布 ${valid.length} 项今日作业`);
+    }
+
+    /* 历史复盘渲染 */
+    function renderHistoryView() {
+      document.getElementById("historyStarBalance").textContent = `当前余额 ⭐ ${state.stars || 0}`;
+      const rewardEl = document.getElementById("rewardLogList");
+      if (!state.rewardLogs || state.rewardLogs.length === 0) {
+        rewardEl.innerHTML = `<span class="muted">暂无兑换记录</span>`;
+      } else {
+        rewardEl.innerHTML = state.rewardLogs.slice(0, 8).map(r => `
+          <div class="muted" style="padding:4px 0; border-bottom:1px dashed var(--border);">
+            ${escapeHtml(r.date)} · 兑换「${escapeHtml(r.name)}」 <strong>-${r.cost} ⭐</strong>
+          </div>
+        `).join("");
+      }
+
+      const container = document.getElementById("historyListContainer");
+      const dates = Object.keys(state.days).filter(d => (state.days[d] || []).length > 0).sort().reverse();
+      if (dates.length === 0) {
+        container.innerHTML = `<div class="card"><p class="muted">还没有历史作业记录，完成今日作业后这里会自动汇总。</p></div>`;
+        return;
+      }
+
+      container.innerHTML = dates.map(dateStr => {
+        const tasks = state.days[dateStr];
+        const done = tasks.filter(t => t.status === "done").length;
+        const totalSec = tasks.reduce((s, t) => s + getTaskElapsed(t), 0);
+
+        const bySubject = {};
+        for (const t of tasks) {
+          const sub = t.subject || "其他";
+          bySubject[sub] = (bySubject[sub] || 0) + getTaskElapsed(t);
+        }
+        const maxSubSec = Math.max(1, ...Object.values(bySubject));
+
+        const barsHtml = Object.entries(bySubject).map(([sub, sec]) => `
+          <div class="bar-row">
+            <span>${escapeHtml(sub)}</span>
+            <div class="bar-track"><div class="bar-fill" style="width:${Math.round((sec / maxSubSec) * 100)}%"></div></div>
+            <span style="text-align:right;">${formatHumanDuration(sec)}</span>
+          </div>
+        `).join("");
+
+        const rowsHtml = tasks.map(t => {
+          const sec = getTaskElapsed(t);
+          const est = (t.estimatedMinutes || 20) * 60;
+          const diff = sec > est ? `<span style="color:var(--warn);">超 ${Math.ceil((sec - est) / 60)} 分</span>` : "按时";
+          return `
+            <tr>
+              <td>${escapeHtml(t.subject || "其他")}</td>
+              <td>${escapeHtml(t.title)}</td>
+              <td>${t.estimatedMinutes || 20} 分</td>
+              <td>${formatHumanDuration(sec)}</td>
+              <td>${t.status === "done" ? `已完成（${diff}）` : "未完成"}</td>
+            </tr>`;
+        }).join("");
+
+        return `
+          <div class="card history-day">
+            <div class="section-head">
+              <h3 class="section-title">${dateStr}${dateStr === todayKey() ? "（今天）" : ""}</h3>
+              <span class="pill">完成 ${done}/${tasks.length} · 总耗时 ${formatHumanDuration(totalSec)}</span>
+            </div>
+            ${barsHtml}
+            <table>
+              <thead><tr><th>学科</th><th>作业内容</th><th>预计</th><th>实际耗时</th><th>状态</th></tr></thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>`;
+      }).join("");
+    }
+
+    /* API 配置管理 */
+    function loadApiConfig() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(API_CONFIG_KEY) || "{}") || {};
+        return {
+          baseUrl: saved.baseUrl || DEFAULT_API_CONFIG.baseUrl,
+          model: saved.model || DEFAULT_API_CONFIG.model,
+          apiKey: saved.apiKey || ""
+        };
+      } catch (_) {
+        return { ...DEFAULT_API_CONFIG, apiKey: "" };
+      }
+    }
+
+    function importKeyFromUrlIfPresent() {
+      const searchParams = new URLSearchParams(location.search);
+      const hashStr = location.hash.startsWith("#") ? location.hash.slice(1) : "";
+      const hashParams = new URLSearchParams(hashStr);
+      const key = (hashParams.get("key") || searchParams.get("key") || "").trim();
+      if (!key) return;
+      const cfg = loadApiConfig();
+      cfg.apiKey = key;
+      const customBase = (hashParams.get("baseUrl") || searchParams.get("baseUrl") || "").trim();
+      const customModel = (hashParams.get("model") || searchParams.get("model") || "").trim();
+      if (customBase) cfg.baseUrl = customBase;
+      if (customModel) cfg.model = customModel;
+      localStorage.setItem(API_CONFIG_KEY, JSON.stringify(cfg));
+      // 立即清除地址栏中的密钥参数，避免留在历史记录中
+      history.replaceState(null, "", location.pathname);
+      showToast("已自动导入 API 配置，以后打开免配置");
+    }
+
+    function renderSettingsView() {
+      const cfg = loadApiConfig();
+      document.getElementById("apiBaseUrl").value = cfg.baseUrl;
+      document.getElementById("apiModel").value = cfg.model;
+      document.getElementById("apiKey").value = cfg.apiKey;
+    }
+
+    function compressImageFile(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("读取图片失败"));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("图片格式不支持"));
+          img.onload = () => {
+            const maxSide = 1600;
+            let w = img.width;
+            let h = img.height;
+            if (Math.max(w, h) > maxSide) {
+              const scale = maxSide / Math.max(w, h);
+              w = Math.round(w * scale);
+              h = Math.round(h * scale);
+            }
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL("image/jpeg", 0.85));
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function setUploadedImage(file) {
+      const statusEl = document.getElementById("parseStatus");
+      try {
+        uploadedImageDataUrl = await compressImageFile(file);
+        const kb = Math.round((uploadedImageDataUrl.length * 3) / 4 / 1024);
+        document.getElementById("imagePreviewEl").src = uploadedImageDataUrl;
+        document.getElementById("imageInfoText").textContent = `已加载作业图片（压缩后约 ${kb} KB）`;
+        document.getElementById("imagePlaceholder").style.display = "none";
+        document.getElementById("imagePreviewWrap").style.display = "flex";
+        document.getElementById("imageUploadBox").classList.add("has-image");
+        statusEl.className = "status-msg ok";
+        statusEl.textContent = "图片已就绪，点击「AI 智能识图/拆分」即可提取作业清单。";
+      } catch (err) {
+        statusEl.className = "status-msg err";
+        statusEl.textContent = err.message;
+      }
+    }
+
+    function clearUploadedImage() {
+      uploadedImageDataUrl = "";
+      document.getElementById("imageFileInput").value = "";
+      document.getElementById("imagePreviewEl").src = "";
+      document.getElementById("imagePlaceholder").style.display = "block";
+      document.getElementById("imagePreviewWrap").style.display = "none";
+      document.getElementById("imageUploadBox").classList.remove("has-image");
+    }
+
+    function splitCombinedTasks(tasks) {
+      const out = [];
+      for (const t of tasks || []) {
+        const rawTitle = String(t.title || "").trim();
+        if (!rawTitle) continue;
+        const parts = rawTitle
+          .split(/(?:[;；\n]+\s*|\s+)(?=[1-9][.、)）])/)
+          .map(s => s.replace(/^[0-9]+[.、)）\s]+/, "").replace(/[;；\s]+$/, "").trim())
+          .filter(Boolean);
+        const items = parts.length > 0 ? parts : [rawTitle];
+        const est = Math.max(1, parseInt(t.estimatedMinutes || 20, 10));
+        const perEst = Math.max(5, Math.round(est / items.length));
+        for (const title of items) {
+          out.push({ subject: t.subject || "其他", title, estimatedMinutes: perEst });
+        }
+      }
+      return out;
+    }
+
+    async function callAiParse(rawText, imageDataUrl = "") {
+      const cfg = loadApiConfig();
+      if (!cfg.apiKey) {
+        if (imageDataUrl) {
+          throw new Error("识图需要先在「设置」填入支持视觉的模型 API Key（如通义千问 qwen-vl-plus / 智谱 glm-4v-flash / Gemini）");
+        }
+        return { usedAi: false, tasks: parseHomeworkLocally(rawText) };
+      }
+
+      if (serverAvailable) {
+        const res = await fetch("/api/parse", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: rawText,
+            imageDataUrl,
+            baseUrl: cfg.baseUrl,
+            apiKey: cfg.apiKey,
+            model: cfg.model
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || "AI 解析失败");
+        return { usedAi: true, tasks: splitCombinedTasks(data.tasks) };
+      }
+
+      const userContent = imageDataUrl
+        ? [
+            { type: "text", text: rawText || "请识别这张作业图片中的全部作业内容，按学科逐条拆分为 JSON。" },
+            { type: "image_url", image_url: { url: imageDataUrl } }
+          ]
+        : rawText;
+      const url = cfg.baseUrl.replace(/\/$/, "") + "/chat/completions";
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${cfg.apiKey}` },
+        body: JSON.stringify({
+          model: cfg.model,
+          temperature: 0.1,
+          messages: [
+            { role: "system", content: "将作业文字或黑板照片拆分为 JSON：{\"tasks\":[{\"subject\":\"数学\",\"title\":\"卷子剩下部分\",\"estimatedMinutes\":20}]}。同一学科下多个编号任务必须拆成多条独立对象，严禁合并在一条里，并去掉开头序号。仅返回 JSON。" },
+            { role: "user", content: userContent }
+          ]
+        })
+      });
+      if (!res.ok) {
+        const errText = (await res.text().catch(() => "")).slice(0, 200);
+        throw new Error(`接口返回 ${res.status}：${errText || "请检查模型是否支持识图"}`);
+      }
+      const json = await res.json();
+      const content = json.choices?.[0]?.message?.content || "{}";
+      const s = content.indexOf("{");
+      const e = content.lastIndexOf("}");
+      const parsed = JSON.parse(content.slice(s, e + 1));
+      return { usedAi: true, tasks: splitCombinedTasks(parsed.tasks || []) };
+    }
+
+    /* 轻量庆祝礼花 */
+    function launchConfetti() {
+      const canvas = document.getElementById("confettiCanvas");
+      const ctx = canvas.getContext("2d");
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      const colors = ["#256847", "#e09f1f", "#3a86ff", "#e05a47", "#8338ec"];
+      const particles = Array.from({ length: 65 }, () => ({
+        x: canvas.width * 0.5 + (Math.random() - 0.5) * 160,
+        y: canvas.height * 0.45,
+        vx: (Math.random() - 0.5) * 12,
+        vy: -Math.random() * 11 - 4,
+        size: Math.random() * 6 + 4,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        life: 70 + Math.random() * 30
+      }));
+      let frame = 0;
+      function step() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        let alive = false;
+        for (const p of particles) {
+          if (p.life <= 0) continue;
+          alive = true;
+          p.x += p.vx;
+          p.y += p.vy;
+          p.vy += 0.32;
+          p.life -= 1;
+          ctx.fillStyle = p.color;
+          ctx.fillRect(p.x, p.y, p.size, p.size);
+        }
+        if (alive && frame++ < 110) requestAnimationFrame(step);
+        else ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+      requestAnimationFrame(step);
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[m]));
+    }
+    function escapeAttr(str) { return escapeHtml(str); }
+
+    function switchView(name) {
+      activeView = name;
+      document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === `view-${name}`));
+      document.querySelectorAll(".tab-btn[data-view]").forEach(b => b.classList.toggle("active", b.dataset.view === name));
+      if (name === "kid") renderKidView();
+      if (name === "parent") renderDraftList();
+      if (name === "history") renderHistoryView();
+      if (name === "settings") renderSettingsView();
+    }
+
+    function renderAll() {
+      renderHeaderStats();
+      renderKidView();
+      renderDraftList();
+      if (activeView === "history") renderHistoryView();
+    }
+
+    /* 事件绑定 */
+    document.querySelectorAll(".tab-btn[data-view]").forEach(btn => {
+      btn.onclick = () => switchView(btn.dataset.view);
+    });
+
+    document.getElementById("einkToggle").onclick = () => {
+      state.einkMode = !state.einkMode;
+      applyTheme();
+      saveState();
+    };
+
+    document.getElementById("imageUploadBox").onclick = e => {
+      if (e.target.id === "removeImageBtn") return;
+      document.getElementById("imageFileInput").click();
+    };
+    document.getElementById("imageFileInput").onchange = e => {
+      const file = e.target.files?.[0];
+      if (file) setUploadedImage(file);
+    };
+    document.getElementById("removeImageBtn").onclick = e => {
+      e.stopPropagation();
+      clearUploadedImage();
+    };
+    document.addEventListener("paste", e => {
+      if (activeView !== "parent") return;
+      const items = e.clipboardData?.items || [];
+      for (const item of items) {
+        if (item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            setUploadedImage(file);
+            return;
+          }
+        }
+      }
+    });
+
+    document.getElementById("fillSampleBtn").onclick = () => {
+      document.getElementById("rawHomeworkInput").value = SAMPLE_WECHAT;
+    };
+    document.getElementById("clearRawBtn").onclick = () => {
+      document.getElementById("rawHomeworkInput").value = "";
+      clearUploadedImage();
+      document.getElementById("parseStatus").textContent = "";
+    };
+
+    document.getElementById("localParseBtn").onclick = () => {
+      const text = document.getElementById("rawHomeworkInput").value.trim();
+      const statusEl = document.getElementById("parseStatus");
+      if (!text) {
+        statusEl.className = "status-msg err";
+        statusEl.textContent = "本地规则仅支持文字；如果是黑板照片请点「AI 智能识图/拆分」";
+        return;
+      }
+      draftTasks = parseHomeworkLocally(text);
+      renderDraftList();
+      statusEl.className = "status-msg ok";
+      statusEl.textContent = `本地规则已拆分出 ${draftTasks.length} 项，请在右侧核对后发布。`;
+    };
+
+    document.getElementById("aiParseBtn").onclick = async () => {
+      const text = document.getElementById("rawHomeworkInput").value.trim();
+      const statusEl = document.getElementById("parseStatus");
+      const btn = document.getElementById("aiParseBtn");
+      if (!text && !uploadedImageDataUrl) {
+        statusEl.className = "status-msg err";
+        statusEl.textContent = "请先上传/粘贴作业图片，或粘贴微信群文字";
+        return;
+      }
+      btn.disabled = true;
+      statusEl.className = "status-msg";
+      statusEl.textContent = uploadedImageDataUrl ? "正在识图并拆分作业（约 3~8 秒）..." : "正在识别拆分作业...";
+      try {
+        const res = await callAiParse(text, uploadedImageDataUrl);
+        draftTasks = res.tasks;
+        renderDraftList();
+        statusEl.className = "status-msg ok";
+        statusEl.textContent = res.usedAi
+          ? `AI 已精准识别出 ${draftTasks.length} 项作业，请核对后发布。`
+          : `尚未配置 API Key，已自动用本地规则拆分出 ${draftTasks.length} 项（可在「设置」填入视觉模型 Key 启用识图）。`;
+      } catch (err) {
+        if (text && !uploadedImageDataUrl) {
+          draftTasks = parseHomeworkLocally(text);
+          renderDraftList();
+          statusEl.className = "status-msg err";
+          statusEl.textContent = `AI 调用失败（${err.message}），已自动回退本地规则拆分出 ${draftTasks.length} 项。`;
+        } else {
+          statusEl.className = "status-msg err";
+          statusEl.textContent = `识图失败：${err.message}`;
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
+    document.getElementById("addDraftRowBtn").onclick = () => {
+      draftTasks.push({ subject: "数学", title: "", estimatedMinutes: 20 });
+      renderDraftList();
+    };
+    document.getElementById("publishAppendBtn").onclick = () => publishDrafts("append");
+    document.getElementById("publishReplaceBtn").onclick = () => publishDrafts("replace");
+
+    document.getElementById("redeemBtn").onclick = () => {
+      const name = document.getElementById("rewardNameInput").value.trim();
+      const cost = parseInt(document.getElementById("rewardCostInput").value || "0", 10);
+      if (!name || cost <= 0) {
+        showToast("请输入奖励内容和星星数");
+        return;
+      }
+      if ((state.stars || 0) < cost) {
+        showToast("星星余额不足哦");
+        return;
+      }
+      state.stars -= cost;
+      state.rewardLogs = [{ date: todayKey(), name, cost }, ...(state.rewardLogs || [])];
+      document.getElementById("rewardNameInput").value = "";
+      saveState();
+      renderHeaderStats();
+      renderHistoryView();
+      showToast(`已兑换「${name}」，扣除 ${cost} ⭐`);
+    };
+
+    document.querySelectorAll(".preset-btn").forEach(btn => {
+      btn.onclick = () => {
+        const p = PRESETS[btn.dataset.preset];
+        document.getElementById("apiBaseUrl").value = p.baseUrl;
+        document.getElementById("apiModel").value = p.model;
+      };
+    });
+
+    document.getElementById("saveApiBtn").onclick = () => {
+      const cfg = {
+        baseUrl: document.getElementById("apiBaseUrl").value.trim(),
+        model: document.getElementById("apiModel").value.trim(),
+        apiKey: document.getElementById("apiKey").value.trim()
+      };
+      localStorage.setItem(API_CONFIG_KEY, JSON.stringify(cfg));
+      const el = document.getElementById("apiTestStatus");
+      el.className = "status-msg ok";
+      el.textContent = "API 配置已保存在本机。";
+    };
+
+    document.getElementById("testApiBtn").onclick = async () => {
+      document.getElementById("saveApiBtn").click();
+      const el = document.getElementById("apiTestStatus");
+      el.className = "status-msg";
+      el.textContent = "正在测试调用大模型...";
+      try {
+        const res = await callAiParse("数学：口算1页。语文：背诵古诗一首。");
+        el.className = "status-msg ok";
+        el.textContent = res.usedAi
+          ? `连接成功！识别出 ${res.tasks.length} 项示例作业。`
+          : "未填写 API Key，请先填入后再测试。";
+      } catch (err) {
+        el.className = "status-msg err";
+        el.textContent = `测试失败：${err.message}`;
+      }
+    };
+
+    document.getElementById("copyShareLinkBtn").onclick = async () => {
+      document.getElementById("saveApiBtn").click();
+      const cfg = loadApiConfig();
+      const el = document.getElementById("apiTestStatus");
+      if (!cfg.apiKey) {
+        el.className = "status-msg err";
+        el.textContent = "请先填入 API Key 再生成免配置链接。";
+        return;
+      }
+      const params = new URLSearchParams({ key: cfg.apiKey });
+      if (cfg.baseUrl !== DEFAULT_API_CONFIG.baseUrl) params.set("baseUrl", cfg.baseUrl);
+      if (cfg.model !== DEFAULT_API_CONFIG.model) params.set("model", cfg.model);
+      const shareUrl = `${location.origin}${location.pathname}#${params.toString()}`;
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        el.className = "status-msg ok";
+        el.textContent = "已复制家人免配置链接！私发给家人点开一次即可自动生效（切勿公开分享）。";
+      } catch (_) {
+        prompt("请手动复制以下免配置链接（仅限家人私发）：", shareUrl);
+      }
+    };
+
+    document.getElementById("exportDataBtn").onclick = () => {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `作业记录_${todayKey()}.json`;
+      a.click();
+    };
+
+    document.getElementById("resetTodayBtn").onclick = () => {
+      if (!confirm("确定清空今天的所有作业吗？历史记录不会受影响。")) return;
+      state.days[todayKey()] = [];
+      selectedTaskId = null;
+      saveState();
+      renderAll();
+      showToast("已清空今日清单");
+    };
+
+    /* 启动 */
+    importKeyFromUrlIfPresent();
+    applyTheme();
+    renderAll();
+    initServerSync();
+    setInterval(tickClock, 1000);
+    setInterval(pollServerState, 5000);
+  </script>
+</body>
+</html>

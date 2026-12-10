@@ -1,0 +1,9 @@
+{
+  "name": "今日作业看板",
+  "short_name": "作业看板",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#F7F6F2",
+  "theme_color": "#2B6E4B"
+}
