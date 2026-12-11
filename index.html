@@ -415,16 +415,42 @@
     .upload-box.has-image { text-align: left; }
     .upload-preview {
       display: flex;
-      align-items: center;
-      gap: 12px;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .upload-grid {
+      display: flex;
+      gap: 10px;
       flex-wrap: wrap;
     }
-    .upload-preview img {
-      max-height: 120px;
-      max-width: 200px;
-      border-radius: 8px;
+    .upload-thumb {
+      position: relative;
+      width: 96px;
+      height: 96px;
+      border-radius: 10px;
       border: 1px solid var(--border);
+      overflow: hidden;
+      background: var(--surface);
+    }
+    .upload-thumb img {
+      width: 100%;
+      height: 100%;
       object-fit: cover;
+      display: block;
+    }
+    .upload-thumb button {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(0, 0, 0, 0.65);
+      color: #ffffff;
+      font-size: 13px;
+      line-height: 1;
+      cursor: pointer;
     }
 
     .draft-row {
@@ -570,17 +596,20 @@
             <h2 class="section-title">第一步：上传黑板照片或粘贴微信文字</h2>
             <button id="fillSampleBtn" class="btn sm">填入示例文字</button>
           </div>
-          <div id="imageUploadBox" class="upload-box" title="点击选择图片，或直接按 Ctrl+V / Cmd+V 粘贴微信截图">
-            <input id="imageFileInput" type="file" accept="image/*" style="display:none;" />
+          <div id="imageUploadBox" class="upload-box" title="点击选择多张图片，或直接按 Ctrl+V / Cmd+V 连续粘贴微信截图">
+            <input id="imageFileInput" type="file" accept="image/*" multiple style="display:none;" />
             <div id="imagePlaceholder">
-              <div style="font-weight:600; font-size:14px;">📷 点击上传/拍照选择黑板作业图（或直接 Ctrl+V / Cmd+V 粘贴截图）</div>
-              <div class="muted" style="margin-top:4px;">支持双栏黑板粉笔字识别，需在「设置」配置支持识图的视觉模型（如通义千问 / 智谱 / Gemini）</div>
+              <div style="font-weight:600; font-size:14px;">📷 点击上传多张作业图（支持黑板照 + 小程序截图混传，或直接 Cmd+V 连续粘贴）</div>
+              <div class="muted" style="margin-top:4px;">可同时配合下方文字框一起识别，自动合并去重后追加到今日清单</div>
             </div>
             <div id="imagePreviewWrap" class="upload-preview" style="display:none;">
-              <img id="imagePreviewEl" alt="作业图片预览" />
-              <div style="flex:1; min-width:140px;">
-                <div id="imageInfoText" style="font-size:13px; font-weight:600; margin-bottom:6px;">已加载作业图片</div>
-                <button id="removeImageBtn" class="btn sm danger" type="button">移除图片</button>
+              <div id="imageThumbGrid" class="upload-grid"></div>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span id="imageInfoText" style="font-size:13px; font-weight:600;">已加载 0 张图片</span>
+                <div style="display:flex; gap:8px;">
+                  <button id="addMoreImageBtn" class="btn sm" type="button">+ 继续加图</button>
+                  <button id="removeImageBtn" class="btn sm danger" type="button">清空图片</button>
+                </div>
               </div>
             </div>
           </div>
@@ -717,7 +746,7 @@
     let state = loadLocalState();
     let draftTasks = [];
     let selectedTaskId = null;
-    let uploadedImageDataUrl = "";
+    let uploadedImageDataUrls = [];
     let showNumericTimer = false;
     let serverAvailable = false;
     let serverHasApiKey = false;
@@ -1435,31 +1464,87 @@
       });
     }
 
-    async function setUploadedImage(file) {
+    function renderUploadedImages() {
+      const placeholder = document.getElementById("imagePlaceholder");
+      const wrap = document.getElementById("imagePreviewWrap");
+      const box = document.getElementById("imageUploadBox");
+      const grid = document.getElementById("imageThumbGrid");
+      const info = document.getElementById("imageInfoText");
+
+      if (uploadedImageDataUrls.length === 0) {
+        placeholder.style.display = "block";
+        wrap.style.display = "none";
+        box.classList.remove("has-image");
+        grid.innerHTML = "";
+        return;
+      }
+
+      placeholder.style.display = "none";
+      wrap.style.display = "flex";
+      box.classList.add("has-image");
+      const totalKb = uploadedImageDataUrls.reduce((s, u) => s + Math.round((u.length * 3) / 4 / 1024), 0);
+      info.textContent = `已加载 ${uploadedImageDataUrls.length} 张作业图（共约 ${totalKb} KB，支持继续加图）`;
+      grid.innerHTML = uploadedImageDataUrls
+        .map(
+          (url, idx) => `
+          <div class="upload-thumb" data-idx="${idx}">
+            <img src="${url}" alt="作业图 ${idx + 1}" />
+            <button type="button" class="thumb-del-btn" data-idx="${idx}" title="移除这张">×</button>
+          </div>`
+        )
+        .join("");
+      grid.querySelectorAll(".thumb-del-btn").forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const idx = Number(btn.dataset.idx);
+          uploadedImageDataUrls.splice(idx, 1);
+          renderUploadedImages();
+        };
+      });
+    }
+
+    async function addUploadedImages(files) {
       const statusEl = document.getElementById("parseStatus");
+      const list = Array.from(files || []).filter((f) => f && f.type.startsWith("image/"));
+      if (list.length === 0) return;
       try {
-        uploadedImageDataUrl = await compressImageFile(file);
-        const kb = Math.round((uploadedImageDataUrl.length * 3) / 4 / 1024);
-        document.getElementById("imagePreviewEl").src = uploadedImageDataUrl;
-        document.getElementById("imageInfoText").textContent = `已加载作业图片（压缩后约 ${kb} KB）`;
-        document.getElementById("imagePlaceholder").style.display = "none";
-        document.getElementById("imagePreviewWrap").style.display = "flex";
-        document.getElementById("imageUploadBox").classList.add("has-image");
+        for (const file of list) {
+          if (uploadedImageDataUrls.length >= 6) {
+            showToast("单次最多支持 6 张图片");
+            break;
+          }
+          const dataUrl = await compressImageFile(file);
+          uploadedImageDataUrls.push(dataUrl);
+        }
+        renderUploadedImages();
         statusEl.className = "status-msg ok";
-        statusEl.textContent = "图片已就绪，点击「AI 智能识图/拆分」即可提取作业清单。";
+        statusEl.textContent = `已就绪 ${uploadedImageDataUrls.length} 张图，可再补充文字或直接点「AI 智能识图/拆分」。`;
       } catch (err) {
         statusEl.className = "status-msg err";
         statusEl.textContent = err.message;
       }
     }
 
-    function clearUploadedImage() {
-      uploadedImageDataUrl = "";
+    function clearUploadedImages() {
+      uploadedImageDataUrls = [];
       document.getElementById("imageFileInput").value = "";
-      document.getElementById("imagePreviewEl").src = "";
-      document.getElementById("imagePlaceholder").style.display = "block";
-      document.getElementById("imagePreviewWrap").style.display = "none";
-      document.getElementById("imageUploadBox").classList.remove("has-image");
+      renderUploadedImages();
+    }
+
+    function deduplicateClientTasks(tasks, existingTasks = []) {
+      const norm = (s, t) =>
+        `${String(s || "其他").trim()}::${String(t || "")
+          .toLowerCase()
+          .replace(/[\s，。、；：！？,.!?;:()（）《》“”"'`·\-]+/g, "")}`;
+      const seen = new Set(existingTasks.map((t) => norm(t.subject, t.title)));
+      const out = [];
+      for (const t of tasks || []) {
+        const key = norm(t.subject, t.title);
+        if (!t.title || seen.has(key)) continue;
+        seen.add(key);
+        out.push(t);
+      }
+      return out;
     }
 
     function splitCombinedTasks(tasks) {
@@ -1481,13 +1566,15 @@
       return out;
     }
 
-    async function callAiParse(rawText, imageDataUrl = "") {
+    async function callAiParse(rawText, imageDataUrls = []) {
+      const images = Array.isArray(imageDataUrls) ? imageDataUrls.filter(Boolean) : [];
+      const existingTasks = getDayTasks().map((t) => ({ subject: t.subject, title: t.title }));
       const cfg = loadApiConfig();
       if (!cfg.apiKey && !serverHasApiKey) {
-        if (imageDataUrl) {
+        if (images.length > 0) {
           throw new Error("识图需要先在「设置」填入支持视觉的模型 API Key，或在云端环境变量配置 HW_API_KEY");
         }
-        return { usedAi: false, tasks: parseHomeworkLocally(rawText) };
+        return { usedAi: false, tasks: deduplicateClientTasks(parseHomeworkLocally(rawText), existingTasks) };
       }
 
       if (serverAvailable) {
@@ -1496,7 +1583,8 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             text: rawText,
-            imageDataUrl,
+            imageDataUrls: images,
+            existingTasks,
             baseUrl: cfg.baseUrl,
             apiKey: cfg.apiKey,
             model: cfg.model
@@ -1504,13 +1592,13 @@
         });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || "AI 解析失败");
-        return { usedAi: true, tasks: splitCombinedTasks(data.tasks) };
+        return { usedAi: true, tasks: deduplicateClientTasks(splitCombinedTasks(data.tasks), existingTasks) };
       }
 
-      const userContent = imageDataUrl
+      const userContent = images.length > 0
         ? [
-            { type: "text", text: rawText || "请识别这张作业图片中的全部作业内容，按学科逐条拆分为 JSON。" },
-            { type: "image_url", image_url: { url: imageDataUrl } }
+            { type: "text", text: rawText || "请识别这些作业图片中的全部作业内容，按学科逐条拆分为 JSON。" },
+            ...images.map((url) => ({ type: "image_url", image_url: { url } }))
           ]
         : rawText;
       const url = cfg.baseUrl.replace(/\/$/, "") + "/chat/completions";
@@ -1535,7 +1623,7 @@
       const s = content.indexOf("{");
       const e = content.lastIndexOf("}");
       const parsed = JSON.parse(content.slice(s, e + 1));
-      return { usedAi: true, tasks: splitCombinedTasks(parsed.tasks || []) };
+      return { usedAi: true, tasks: deduplicateClientTasks(splitCombinedTasks(parsed.tasks || []), existingTasks) };
     }
 
     /* 轻量庆祝礼花 */
@@ -1608,29 +1696,36 @@
     };
 
     document.getElementById("imageUploadBox").onclick = e => {
-      if (e.target.id === "removeImageBtn") return;
+      if (e.target.closest("#removeImageBtn") || e.target.closest(".thumb-del-btn")) return;
+      document.getElementById("imageFileInput").click();
+    };
+    document.getElementById("addMoreImageBtn").onclick = e => {
+      e.stopPropagation();
       document.getElementById("imageFileInput").click();
     };
     document.getElementById("imageFileInput").onchange = e => {
-      const file = e.target.files?.[0];
-      if (file) setUploadedImage(file);
+      if (e.target.files && e.target.files.length > 0) {
+        addUploadedImages(e.target.files);
+        e.target.value = "";
+      }
     };
     document.getElementById("removeImageBtn").onclick = e => {
       e.stopPropagation();
-      clearUploadedImage();
+      clearUploadedImages();
     };
     document.addEventListener("paste", e => {
       if (activeView !== "parent") return;
       const items = e.clipboardData?.items || [];
+      const files = [];
       for (const item of items) {
         if (item.type.startsWith("image/")) {
           const file = item.getAsFile();
-          if (file) {
-            e.preventDefault();
-            setUploadedImage(file);
-            return;
-          }
+          if (file) files.push(file);
         }
+      }
+      if (files.length > 0) {
+        e.preventDefault();
+        addUploadedImages(files);
       }
     });
 
@@ -1639,7 +1734,7 @@
     };
     document.getElementById("clearRawBtn").onclick = () => {
       document.getElementById("rawHomeworkInput").value = "";
-      clearUploadedImage();
+      clearUploadedImages();
       document.getElementById("parseStatus").textContent = "";
     };
 
@@ -1651,35 +1746,39 @@
         statusEl.textContent = "本地规则仅支持文字；如果是黑板照片请点「AI 智能识图/拆分」";
         return;
       }
-      draftTasks = parseHomeworkLocally(text);
+      draftTasks = deduplicateClientTasks(parseHomeworkLocally(text), getDayTasks());
       renderDraftList();
       statusEl.className = "status-msg ok";
-      statusEl.textContent = `本地规则已拆分出 ${draftTasks.length} 项，请在右侧核对后发布。`;
+      statusEl.textContent = `本地规则已拆分出 ${draftTasks.length} 项新作业（已自动过滤重复项），请在右侧核对后发布。`;
     };
 
     document.getElementById("aiParseBtn").onclick = async () => {
       const text = document.getElementById("rawHomeworkInput").value.trim();
       const statusEl = document.getElementById("parseStatus");
       const btn = document.getElementById("aiParseBtn");
-      if (!text && !uploadedImageDataUrl) {
+      if (!text && uploadedImageDataUrls.length === 0) {
         statusEl.className = "status-msg err";
         statusEl.textContent = "请先上传/粘贴作业图片，或粘贴微信群文字";
         return;
       }
       btn.disabled = true;
       statusEl.className = "status-msg";
-      statusEl.textContent = uploadedImageDataUrl ? "正在识图并拆分作业（约 3~8 秒）..." : "正在识别拆分作业...";
+      statusEl.textContent = uploadedImageDataUrls.length > 0 ? `正在综合识图并拆分作业（${uploadedImageDataUrls.length} 张图）...` : "正在识别拆分作业...";
       try {
-        const res = await callAiParse(text, uploadedImageDataUrl);
+        const res = await callAiParse(text, uploadedImageDataUrls);
         draftTasks = res.tasks;
         renderDraftList();
         statusEl.className = "status-msg ok";
-        statusEl.textContent = res.usedAi
-          ? `AI 已精准识别出 ${draftTasks.length} 项作业，请核对后发布。`
-          : `尚未配置 API Key，已自动用本地规则拆分出 ${draftTasks.length} 项（可在「设置」填入视觉模型 Key 启用识图）。`;
+        if (draftTasks.length === 0) {
+          statusEl.textContent = "识别完成：今日清单已包含这些作业，没有发现新增项目。";
+        } else {
+          statusEl.textContent = res.usedAi
+            ? `AI 已精准识别出 ${draftTasks.length} 项新作业（已自动去重），请核对后发布。`
+            : `尚未配置 API Key，已自动用本地规则拆分出 ${draftTasks.length} 项。`;
+        }
       } catch (err) {
-        if (text && !uploadedImageDataUrl) {
-          draftTasks = parseHomeworkLocally(text);
+        if (text && uploadedImageDataUrls.length === 0) {
+          draftTasks = deduplicateClientTasks(parseHomeworkLocally(text), getDayTasks());
           renderDraftList();
           statusEl.className = "status-msg err";
           statusEl.textContent = `AI 调用失败（${err.message}），已自动回退本地规则拆分出 ${draftTasks.length} 项。`;

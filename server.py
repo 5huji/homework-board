@@ -165,23 +165,48 @@ def extract_json_tasks(raw_text: str):
     return cleaned
 
 
-def build_user_content(text: str, image_data_url: str = ""):
-    if not image_data_url:
-        return text
+def build_user_content(text: str, image_data_url: str = "", image_data_urls=None, existing_tasks=None):
+    images = [u for u in (image_data_urls or []) if u]
+    if image_data_url and image_data_url not in images:
+        images.insert(0, image_data_url)
+
+    prompt_text = (text or "").strip()
+    if existing_tasks:
+        existing_lines = "\n".join(f"- {t.get('subject', '其他')}：{t.get('title', '')}" for t in existing_tasks)
+        prompt_text = f"{prompt_text}\n\n【今日已有作业（请勿重复返回）】\n{existing_lines}".strip()
+
+    if not images:
+        return prompt_text
     parts = [
         {
             "type": "text",
-            "text": text or "请识别这张作业图片中的全部作业内容，并按学科拆分成清单。",
-        },
-        {
-            "type": "image_url",
-            "image_url": {"url": image_data_url},
-        },
+            "text": prompt_text or "请识别这些作业图片中的全部作业内容，并按学科逐条拆分成清单。",
+        }
     ]
+    for img_url in images:
+        parts.append({"type": "image_url", "image_url": {"url": img_url}})
     return parts
 
 
-def call_llm_parse(text: str, base_url: str, api_key: str, model: str, image_data_url: str = ""):
+def normalize_title_key(subject: str, title: str):
+    norm_sub = str(subject or "其他").strip()
+    norm_title = re.sub(r"[\s，。、；：！？,.!?;:()（）《》\"'`·\-]+", "", str(title or "").lower())
+    return f"{norm_sub}::{norm_title}"
+
+
+def deduplicate_tasks(new_tasks, existing_tasks=None):
+    seen = {normalize_title_key(t.get("subject"), t.get("title")) for t in (existing_tasks or []) if t.get("title")}
+    out = []
+    for t in new_tasks or []:
+        key = normalize_title_key(t.get("subject"), t.get("title"))
+        if not t.get("title") or key in seen:
+            continue
+        seen.add(key)
+        out.append(t)
+    return out
+
+
+def call_llm_parse(text: str, base_url: str, api_key: str, model: str, image_data_url: str = "", image_data_urls=None, existing_tasks=None):
     if not base_url or not api_key or not model:
         raise ValueError("缺少 API 配置（Base URL / API Key / Model）")
     url = base_url.rstrip("/")
@@ -193,7 +218,7 @@ def call_llm_parse(text: str, base_url: str, api_key: str, model: str, image_dat
         "temperature": 0.1,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": build_user_content(text, image_data_url)},
+            {"role": "user", "content": build_user_content(text, image_data_url, image_data_urls, existing_tasks)},
         ],
     }
     req = urllib.request.Request(
@@ -209,7 +234,7 @@ def call_llm_parse(text: str, base_url: str, api_key: str, model: str, image_dat
         resp_data = json.loads(resp.read().decode("utf-8"))
 
     content = resp_data["choices"][0]["message"]["content"]
-    return extract_json_tasks(content)
+    return deduplicate_tasks(extract_json_tasks(content), existing_tasks)
 
 
 class HomeworkHandler(SimpleHTTPRequestHandler):
@@ -277,7 +302,9 @@ class HomeworkHandler(SimpleHTTPRequestHandler):
                 body = self._read_json_body()
                 text = str(body.get("text", "")).strip()
                 image_data_url = str(body.get("imageDataUrl", "")).strip()
-                if not text and not image_data_url:
+                image_data_urls = [str(u).strip() for u in (body.get("imageDataUrls") or []) if str(u).strip()]
+                existing_tasks = body.get("existingTasks") or []
+                if not text and not image_data_url and not image_data_urls:
                     raise ValueError("请提供作业文字或上传作业图片")
                 cfg = read_local_config()
                 tasks = call_llm_parse(
@@ -286,6 +313,8 @@ class HomeworkHandler(SimpleHTTPRequestHandler):
                     api_key=str(body.get("apiKey") or cfg["apiKey"]).strip(),
                     model=str(body.get("model") or cfg["model"]).strip(),
                     image_data_url=image_data_url,
+                    image_data_urls=image_data_urls,
+                    existing_tasks=existing_tasks,
                 )
                 self._send_json(200, {"ok": True, "tasks": tasks})
             except urllib.error.HTTPError as exc:
