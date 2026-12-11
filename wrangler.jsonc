@@ -6,6 +6,12 @@
     "directory": ".",
     "binding": "ASSETS"
   },
+  "kv_namespaces": [
+    {
+      "binding": "HOMEWORK_KV",
+      "id": "19996027f4014bb38bac15969e1ecf49"
+    }
+  ],
   "routes": [
     {
       "pattern": "hw.caerihupeng2026.bond",
