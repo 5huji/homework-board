@@ -5,5 +5,11 @@
   "assets": {
     "directory": ".",
     "binding": "ASSETS"
-  }
+  },
+  "routes": [
+    {
+      "pattern": "hw.caerihupeng2026.bond",
+      "custom_domain": true
+    }
+  ]
 }
