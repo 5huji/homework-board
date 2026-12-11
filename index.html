@@ -65,7 +65,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 12px 20px;
+      padding: max(12px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 12px max(20px, env(safe-area-inset-left));
       background: var(--surface);
       border-bottom: 1.5px solid var(--border);
       flex-wrap: wrap;
@@ -528,8 +528,11 @@
 
     /* 庆祝画布与轻提示 */
     #confettiCanvas {
+      display: none;
       position: fixed;
       inset: 0;
+      width: 100vw;
+      height: 100vh;
       pointer-events: none;
       z-index: 999;
     }
@@ -1630,6 +1633,7 @@
     /* 轻量庆祝礼花 */
     function launchConfetti() {
       const canvas = document.getElementById("confettiCanvas");
+      canvas.style.display = "block";
       const ctx = canvas.getContext("2d");
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
@@ -1658,7 +1662,10 @@
           ctx.fillRect(p.x, p.y, p.size, p.size);
         }
         if (alive && frame++ < 110) requestAnimationFrame(step);
-        else ctx.clearRect(0, 0, canvas.width, canvas.height);
+        else {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          canvas.style.display = "none";
+        }
       }
       requestAnimationFrame(step);
     }
