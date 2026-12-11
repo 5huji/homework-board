@@ -6,6 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="作业看板" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
   <link rel="manifest" href="manifest.json" />
   <title>今日作业看板</title>
   <style>
@@ -1913,11 +1914,60 @@
       showToast("已清空今日清单");
     };
 
+    async function consumePendingShare() {
+      const params = new URLSearchParams(location.search);
+      if (params.get("shared") !== "1") return;
+      history.replaceState(null, "", location.pathname);
+
+      let payload = null;
+      try {
+        const db = await new Promise((resolve, reject) => {
+          const req = indexedDB.open("homework_share_db", 1);
+          req.onupgradeneeded = () => {
+            if (!req.result.objectStoreNames.contains("pending_share")) {
+              req.result.createObjectStore("pending_share");
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+        payload = await new Promise((resolve, reject) => {
+          const tx = db.transaction("pending_share", "readwrite");
+          const store = tx.objectStore("pending_share");
+          const getReq = store.get("latest");
+          getReq.onsuccess = () => {
+            store.delete("latest");
+            resolve(getReq.result || null);
+          };
+          getReq.onerror = () => reject(getReq.error);
+        });
+      } catch (_) {}
+
+      if (!payload) return;
+      switchView("parent");
+      if (payload.text) {
+        document.getElementById("rawHomeworkInput").value = payload.text;
+      }
+      if (Array.isArray(payload.files) && payload.files.length > 0) {
+        await addUploadedImages(payload.files);
+      }
+      if (payload.text || (payload.files && payload.files.length > 0)) {
+        showToast("已接收系统分享，正在自动识别...");
+        await initServerSync();
+        document.getElementById("aiParseBtn").click();
+      }
+    }
+
+    if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
+
     /* 启动 */
     importKeyFromUrlIfPresent();
     applyTheme();
     renderAll();
     initServerSync();
+    consumePendingShare();
     setInterval(tickClock, 1000);
     setInterval(pollServerState, 5000);
   </script>
